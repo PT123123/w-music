@@ -1,9 +1,12 @@
 #pragma once
 
 #include <cstdint>
+#include <mutex>
 #include <string>
 #include <unordered_map>
 #include <vector>
+
+struct sqlite3;
 
 namespace wm::core {
 
@@ -48,13 +51,35 @@ struct LibraryData {
 
 /// The music library: tracks, playlists, persistence.
 ///
-/// Storage is a single JSON file at %LOCALAPPDATA%/w-music/library.json.
-/// A few thousand tracks is well within budget; swap for SQLite later if the
-/// library grows past ~50k entries.
+/// Storage is a SQLite database (%LOCALAPPDATA%/w-music/library.db). The whole
+/// library is mirrored in memory -- one read pass at startup, every query after
+/// that never touches disk. Mutations are write-through: each track/playlist
+/// change commits its rows immediately, so Save() only resyncs the small
+/// scan-folder table (the one list callers mutate directly through Data()).
+///
+/// The first start after upgrading migrates the legacy single-file JSON library
+/// (library.json) into the database and renames it to library.json.migrated.bak
+/// as the rollback copy. When the database is unusable the store falls back to
+/// loading and rewriting that JSON copy, so an old library always stays alive.
 class LibraryStore {
 public:
-    bool Load(const std::string& path, std::string* error = nullptr);
-    bool Save(const std::string& path, std::string* error = nullptr) const;
+    LibraryStore() = default;
+    ~LibraryStore();
+    LibraryStore(const LibraryStore&) = delete;
+    LibraryStore& operator=(const LibraryStore&) = delete;
+
+    /// Opens the database at |dbPath|, creating it when missing. When the
+    /// database does not exist yet but the legacy JSON library at |jsonPath|
+    /// does, migrates the JSON into the database and renames the JSON file to
+    /// |jsonPath| + ".migrated.bak". Returns true when data was loaded, false
+    /// on a fresh install; |error| says why when a real failure happened.
+    /// A database that fails to open is set aside as <dbPath>.corrupt.bak and
+    /// the JSON copy (the migrated backup when present) takes over.
+    bool Load(const std::string& dbPath, const std::string& jsonPath, std::string* error = nullptr);
+
+    /// Persists what write-through cannot cover: the scan-folder list. In JSON
+    /// fallback mode this rewrites the whole legacy JSON file instead.
+    bool Save(std::string* error = nullptr);
 
     LibraryData& Data() noexcept { return data_; }
     const LibraryData& Data() const noexcept { return data_; }
@@ -92,8 +117,26 @@ private:
     static std::string NewId();
     void RebuildTrackIndex();
 
+    // ---- SQLite helpers; every caller holds m_mutex ----
+    bool OpenAndCreateSchema(const std::string& dbPath, std::string* error);
+    bool OpenAndReadDatabase(const std::string& dbPath, std::string* error);
+    bool ReplaceAllRows(const LibraryData& data, std::string* error);
+    void WriteTrackRow(const TrackRecord& track);
+    void DeleteTrackRow(const std::string& id);
+    void DeleteTrackReferences(const std::string& id);
+    /// Upserts the playlist header and rewrites its rows positionally.
+    void WritePlaylistRows(const PlaylistRecord& playlist);
+    void DeletePlaylistRows(const std::string& id);
+    void CloseDatabase();
+
     LibraryData data_;
     std::unordered_map<std::string, std::size_t> m_trackIndex;
+
+    sqlite3* m_db = nullptr;      // null while running in JSON fallback mode
+    std::string m_jsonPath;       // migration source / JSON fallback target
+    /// Scan batches upsert from worker threads while the UI thread toggles
+    /// favorites; library mutations are small so a plain lock is plenty.
+    mutable std::recursive_mutex m_mutex;
 };
 
 } // namespace wm::core

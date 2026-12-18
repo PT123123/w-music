@@ -16,6 +16,7 @@
 
 #include <wm/core/OnlineSources.h>
 
+#include <algorithm>
 #include <ctime>
 
 using namespace winrt;
@@ -227,6 +228,7 @@ namespace winrt::w_music::implementation
         wm::app::Diag("media ended");
         try
         {
+            RecordPlaybackFeedback();
             if (m_mode == winrt::w_music::PlayMode::Radio)
             {
                 // 推荐流自然续播：同一套出队路径（缓冲空时内部降级为队列）。
@@ -252,6 +254,10 @@ namespace winrt::w_music::implementation
             const bool playing = m_player.PlaybackSession().PlaybackState() == MediaPlaybackState::Playing;
             if (m_isPlaying != playing)
             {
+                if (m_isPlaying && !playing)
+                {
+                    RecordPlaybackFeedback();
+                }
                 m_isPlaying = playing;
                 RaisePropertyChanged(L"IsPlaying");
             }
@@ -299,6 +305,13 @@ namespace winrt::w_music::implementation
     {
         if (m_mode == winrt::w_music::PlayMode::Radio)
         {
+            // Manual next means the current recommendation did not earn its
+            // full play. Record that signal before FlowNext replaces it; natural
+            // MediaEnded advances do not come through this path.
+            if (m_currentTrack != nullptr)
+            {
+                SendCurrentFeedback(m_currentTrack, L"skip");
+            }
             // 推荐流：下一曲就是从预取缓冲里出队（同步、零等待）。
             FlowNext(false);
             return;
@@ -346,7 +359,7 @@ namespace winrt::w_music::implementation
         m_flowWindow = window;
         // 新窗口要一条新流；旧窗口的余量撑到新流就绪（绝不空窗）。
         m_flowReplacePending = true;
-        ShowFlowStatus(hstring{ L"已进入「" + window + L"」时间窗，推荐流正在重新生成" });
+        ShowFlowStatus(hstring{ L"已进入「" + window + L"」时间窗，智能连播正在重新生成" });
     }
 
     void PlayerViewModel::FlowNext(bool autoAdvance)
@@ -376,8 +389,6 @@ namespace winrt::w_music::implementation
             m_queue.Append({ IdOf(track.Id()) });
             wm::app::Diag("flow -> buffered next: " + IdOf(track.Id()));
             PlayTrack(track);
-            // 播放事件喂给引擎的口味画像（时间衰减权重用它）。
-            wm::app::Recommend().SendFeedbackAsync(row.TrackId(), hstring{ L"play" });
             RefreshFlowUi();
             EnsureFlowBufferAsync(false);
             return;
@@ -385,7 +396,7 @@ namespace winrt::w_music::implementation
 
         // 缓冲空（冷启动 / 曲库太小 / 引擎没就绪）：顺序顶上，绝不阻塞。
         wm::app::Diag("flow -> buffer empty, queue fallback");
-        ShowFlowStatus(hstring{ L"推荐流还没就绪，先按顺序播放" });
+        ShowFlowStatus(hstring{ L"智能连播还没就绪，先按顺序播放" });
         FallbackQueueNext(autoAdvance);
         RefreshFlowUi();
         EnsureFlowBufferAsync(false);
@@ -528,7 +539,7 @@ namespace winrt::w_music::implementation
         auto& engine = wm::app::Recommend();
         if (!engine.IsReady() || engine.CurrentStage() != wm::app::RecommendService::Stage::Ready)
         {
-            // 从没预热过（没用过个性推荐页却直接听推荐流的人）就兜底 kick
+            // 从没预热过（没用过推荐页却直接听推荐流的人）就兜底 kick
             // 一次：纯后台启动，这里绝不等待。
             if (!m_flowPrewarmKicked)
             {
@@ -597,7 +608,6 @@ namespace winrt::w_music::implementation
         auto track = MakeFlowTrack(row);
         m_queue.Append({ IdOf(track.Id()) });
         PlayTrack(track);
-        wm::app::Recommend().SendFeedbackAsync(row.TrackId(), hstring{ L"play" });
         RefreshFlowUi();
         EnsureFlowBufferAsync(false);
     }
@@ -610,8 +620,13 @@ namespace winrt::w_music::implementation
         }
         if (!m_flowBuffer.empty())
         {
-            RememberRejectedPath(wm::app::Utf8(m_flowBuffer.front().FilePath()));
+            auto const row = m_flowBuffer.front();
+            RememberRejectedPath(wm::app::Utf8(row.FilePath()));
             m_flowBuffer.pop_front();
+            // A skipped preview is useful preference feedback too. Without this,
+            // the song is excluded only for this session and the engine never
+            // learns that this user chose to skip it.
+            wm::app::Recommend().SendFeedbackAsync(row.TrackId(), hstring{ L"skip" });
             ShowFlowStatus(hstring{ L"已跳过这首预告，换下一首" });
         }
         RefreshFlowUi();
@@ -660,7 +675,7 @@ namespace winrt::w_music::implementation
 
         const bool flow = IsFlowMode();
         m_flowHeaderText = flow
-            ? hstring{ L"接下来 · 推荐流（" + m_flowWindow + L"）" }
+            ? hstring{ L"接下来 · 智能连播（" + m_flowWindow + L"）" }
             : hstring{ L"接下来 · " + ModeText() };
 
         // 就地重建行列表：observable vector 的 VectorChanged 自己驱动
@@ -711,8 +726,8 @@ namespace winrt::w_music::implementation
                 auto& engine = wm::app::Recommend();
                 m_flowStreamText = !engine.IsReady() ||
                                            engine.CurrentStage() != wm::app::RecommendService::Stage::Ready
-                    ? hstring{ L"本地推荐引擎预热中：先用顺序播放，就绪后自动回到推荐流" }
-                    : hstring{ L"推荐流暂时没有新歌：先按顺序播放，稍后自动补上" };
+                    ? hstring{ L"本地推荐引擎预热中：先用顺序播放，就绪后自动回到智能连播" }
+                    : hstring{ L"智能连播暂时没有新歌：先按顺序播放，稍后自动补上" };
             }
         }
         else
@@ -808,6 +823,44 @@ namespace winrt::w_music::implementation
         }
     }
 
+    void PlayerViewModel::RecordPlaybackFeedback()
+    {
+        if (m_currentTrack == nullptr)
+        {
+            return;
+        }
+        auto& engine = wm::app::Recommend();
+        if (!engine.IsReady())
+        {
+            return;
+        }
+
+        const double playSeconds = m_feedbackPlayedSeconds - m_feedbackReportedSeconds;
+        const double duration = m_feedbackDurationSeconds > 0.0
+            ? m_feedbackDurationSeconds
+            : m_durationSeconds;
+        if (playSeconds < 1.0 || duration <= 0.0)
+        {
+            return;
+        }
+
+        // Advance before the fire-and-forget request to avoid duplicate rows if
+        // pause and MediaEnded callbacks race for the same segment.
+        m_feedbackReportedSeconds = m_feedbackPlayedSeconds;
+        const double completionRatio = std::clamp(playSeconds / duration, 0.0, 1.0);
+        const std::string id = IdOf(m_currentTrack.Id());
+        if (StartsWith(id, "rec:"))
+        {
+            engine.SendFeedbackAsync(
+                hstring{ wm::app::Utf16(id.substr(4)) }, hstring{ L"play" }, playSeconds, completionRatio);
+        }
+        else if (!IsRemotePath(std::wstring_view{ m_currentTrack.FilePath().c_str() }))
+        {
+            engine.SendFeedbackForPathAsync(
+                m_currentTrack.FilePath(), hstring{ L"play" }, playSeconds, completionRatio);
+        }
+    }
+
     void PlayerViewModel::ShowFlowStatus(hstring text)
     {
         m_flowStatusText = std::move(text);
@@ -854,6 +907,8 @@ namespace winrt::w_music::implementation
         }
         m_player.PlaybackSession().Position(ToTimeSpan(seconds));
         m_positionSeconds = seconds;
+        m_feedbackLastPositionSeconds = seconds;
+        m_feedbackIgnoreNextPositionDelta = true;
         RaisePropertyChanged(L"PositionSeconds");
         RaisePropertyChanged(L"PositionText");
     }
@@ -910,6 +965,15 @@ namespace winrt::w_music::implementation
         try
         {
             EnsurePlayer();
+
+            // Close the previous listening segment before replacing its track
+            // identity and playback position.
+            RecordPlaybackFeedback();
+            m_feedbackLastPositionSeconds = 0.0;
+            m_feedbackPlayedSeconds = 0.0;
+            m_feedbackReportedSeconds = 0.0;
+            m_feedbackDurationSeconds = 0.0;
+            m_feedbackIgnoreNextPositionDelta = false;
 
             if (m_currentTrack != nullptr)
             {
@@ -1244,7 +1308,7 @@ namespace winrt::w_music::implementation
             case winrt::w_music::PlayMode::Sequential: return hstring{ L"顺序播放" };
             case winrt::w_music::PlayMode::Shuffle: return hstring{ L"随机播放" };
             case winrt::w_music::PlayMode::RepeatOne: return hstring{ L"单曲循环" };
-            case winrt::w_music::PlayMode::Radio: return hstring{ L"推荐流" };
+            case winrt::w_music::PlayMode::Radio: return hstring{ L"智能连播" };
             default: return hstring{ L"列表循环" };
         }
     }
@@ -1458,6 +1522,28 @@ namespace winrt::w_music::implementation
         const auto session = m_player.PlaybackSession();
         const double position = ToSeconds(session.Position());
         const double duration = ToSeconds(session.NaturalDuration());
+
+        // Position deltas count listened audio rather than slider jumps. Seek()
+        // resets the baseline; large discontinuities are ignored.
+        if (duration > 0.0)
+        {
+            m_feedbackDurationSeconds = duration;
+        }
+        if (m_feedbackIgnoreNextPositionDelta)
+        {
+            // PlaybackSession.Position may publish the requested seek on the
+            // next dispatcher tick; discard that first discontinuity.
+            m_feedbackIgnoreNextPositionDelta = false;
+        }
+        else if (session.PlaybackState() == MediaPlaybackState::Playing)
+        {
+            const double delta = position - m_feedbackLastPositionSeconds;
+            if (delta > 0.0 && delta <= 2.0)
+            {
+                m_feedbackPlayedSeconds += delta;
+            }
+        }
+        m_feedbackLastPositionSeconds = position;
 
         if (std::fabs(position - m_positionSeconds) > 0.05)
         {

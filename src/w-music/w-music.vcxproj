@@ -107,7 +107,6 @@
     <ClInclude Include="ViewModels\PlayerViewModel.h" />
     <ClInclude Include="ViewModels\LibraryViewModel.h" />
     <ClInclude Include="ViewModels\RecommendViewModel.h" />
-    <ClInclude Include="Views\DiscoverPage.h" />
     <ClInclude Include="Views\OnlinePage.h" />
     <ClInclude Include="Views\LibraryPage.h" />
     <ClInclude Include="Views\NowPlayingPage.h" />
@@ -142,7 +141,6 @@
     <ClCompile Include="ViewModels\PlayerViewModel.cpp" />
     <ClCompile Include="ViewModels\LibraryViewModel.cpp" />
     <ClCompile Include="ViewModels\RecommendViewModel.cpp" />
-    <ClCompile Include="Views\DiscoverPage.cpp" />
     <ClCompile Include="Views\OnlinePage.cpp" />
     <ClCompile Include="Views\LibraryPage.cpp" />
     <ClCompile Include="Views\NowPlayingPage.cpp" />
@@ -165,6 +163,12 @@
     </ClCompile>
     <ClCompile Include="..\..\core\src\LibraryStore.cpp">
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <!-- vendored SQLite amalgamation (https://www.sqlite.org/download.html),
+         plain C -- must not be compiled as C++ -->
+    <ClCompile Include="..\..\core\src\sqlite3.c">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+      <CompileAs>CompileAsC</CompileAs>
     </ClCompile>
     <ClCompile Include="..\..\core\src\PlayQueue.cpp">
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
@@ -189,7 +193,6 @@
     <Midl Include="MainWindow.idl" />
     <Midl Include="Models.idl" />
     <Midl Include="ViewModels.idl" />
-    <Midl Include="Views\DiscoverPage.idl" />
     <Midl Include="Views\OnlinePage.idl" />
     <Midl Include="Views\LibraryPage.idl" />
     <Midl Include="Views\NowPlayingPage.idl" />
@@ -203,10 +206,6 @@
       <DeploymentContent>true</DeploymentContent>
     </Page>
     <Page Include="MainWindow.xaml">
-      <SubType>Designer</SubType>
-      <DeploymentContent>true</DeploymentContent>
-    </Page>
-    <Page Include="Views\DiscoverPage.xaml">
       <SubType>Designer</SubType>
       <DeploymentContent>true</DeploymentContent>
     </Page>

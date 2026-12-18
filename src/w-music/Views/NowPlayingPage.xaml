@@ -141,7 +141,7 @@
                                 Margin="8,0,0,0"
                                 HorizontalAlignment="Left"
                                 VerticalAlignment="Center"
-                                ToolTipService.ToolTip="让本地引擎只分析当前这首歌（几秒到十几秒），完成后重画曲线和段落；整个曲库的逐首分析在「个性推荐」页" />
+                                ToolTipService.ToolTip="让本地引擎只分析当前这首歌（几秒到十几秒），完成后重画曲线和段落；整个曲库的逐首分析在「推荐」页" />
                         <TextBlock x:Name="StructureStateText"
                                    Grid.Column="2"
                                    Text=""
@@ -335,7 +335,7 @@
                        FontSize="11.5"
                        Opacity="0.55"
                        TextWrapping="Wrap">
-                点击任意一行即可跳转到该时间点。没有歌词时，把与音乐文件同名的 .lrc 放在同一目录（或 lyrics 子目录）即可自动加载；用 ±0.5s 可微调整整体偏移。歌词左边的色条与段落标签来自本地引擎的结构分析（「个性推荐」页分析过曲库的歌才有）。
+                点击任意一行即可跳转到该时间点。没有歌词时，把与音乐文件同名的 .lrc 放在同一目录（或 lyrics 子目录）即可自动加载；用 ±0.5s 可微调整整体偏移。歌词左边的色条与段落标签来自本地引擎的结构分析（「推荐」页分析过曲库的歌才有）。
             </TextBlock>
         </Grid>
 

@@ -9,7 +9,6 @@ namespace w_music
         /// must be projected).
         void OnSourceTabClick(IInspectable sender, Microsoft.UI.Xaml.RoutedEventArgs args);
         void OnQueryBoxKeyDown(IInspectable sender, Microsoft.UI.Xaml.Input.KeyRoutedEventArgs args);
-        void OnRescanClick(IInspectable sender, Microsoft.UI.Xaml.RoutedEventArgs args);
 
         void OnQqSearchClick(IInspectable sender, Microsoft.UI.Xaml.RoutedEventArgs args);
         void OnQqResultClick(IInspectable sender, Microsoft.UI.Xaml.Controls.ItemClickEventArgs args);
@@ -23,5 +22,12 @@ namespace w_music
 
         void OnSearchClick(IInspectable sender, Microsoft.UI.Xaml.RoutedEventArgs args);
         void OnResultAction(IInspectable sender, Microsoft.UI.Xaml.RoutedEventArgs args);
+
+        // Download queue panel (referenced from inside its DataTemplate too).
+        void OnQueueRetryClick(IInspectable sender, Microsoft.UI.Xaml.RoutedEventArgs args);
+        void OnQueueCancelClick(IInspectable sender, Microsoft.UI.Xaml.RoutedEventArgs args);
+        void OnQueueRetryFailedClick(IInspectable sender, Microsoft.UI.Xaml.RoutedEventArgs args);
+        void OnQueueClearCompletedClick(IInspectable sender, Microsoft.UI.Xaml.RoutedEventArgs args);
+        void OnQueueCancelAllClick(IInspectable sender, Microsoft.UI.Xaml.RoutedEventArgs args);
     }
 }

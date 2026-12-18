@@ -1,6 +1,6 @@
 // Unit tests for the platform-independent core layer.
-// Build (Linux/WSL):  g++ -std=c++17 -I core/include core/src/*.cpp core/tests/test_core.cpp -o test_core
-// Build (MSVC):       cl /std:c++17 /EHsc /I core\include core\src\*.cpp core\tests\test_core.cpp
+// Build (Linux/WSL):  g++ -std=c++17 -I core/include core/src/*.cpp core/src/sqlite3.c core/tests/test_core.cpp -o test_core
+// Build (MSVC):       cl /std:c++17 /EHsc /I core\include core\src\*.cpp core\src\sqlite3.c core\tests\test_core.cpp
 
 #include "wm/core/Equalizer.h"
 #include "wm/core/Fft.h"
@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <string>
@@ -256,11 +257,19 @@ void TestJson() {
 void TestLibrary() {
     std::cout << "[LibraryStore]\n";
 
-    const std::string path = std::string(std::getenv("TEMP") ? std::getenv("TEMP") : "/tmp") + "/wm_library_test.json";
-    std::remove(path.c_str());
+    const std::string base = std::string(std::getenv("TEMP") ? std::getenv("TEMP") : "/tmp");
+    const std::string dbPath = base + "/wm_library_test.db";
+    const std::string jsonPath = base + "/wm_library_test.json";
+    std::remove(dbPath.c_str());
+    std::remove(jsonPath.c_str());
+    std::remove((jsonPath + ".migrated.bak").c_str());
+    std::remove((dbPath + ".corrupt.bak").c_str());
 
     {
         wm::core::LibraryStore store;
+        std::string error;
+        CHECK(!store.Load(dbPath, jsonPath, &error)); // fresh install: nothing persisted yet
+
         wm::core::TrackRecord t;
         t.id = wm::core::LibraryStore::MakeTrackId("C:\\Music\\a.mp3");
         t.title = "晴天";
@@ -298,14 +307,13 @@ void TestLibrary() {
         CHECK(store.FindTrack(t.id)->favorite);
         CHECK(store.FindTrack(t.id)->durationMs == 270000);
 
-        std::string error;
-        CHECK(store.Save(path, &error));
+        CHECK(store.Save(&error));
     }
 
     {
         wm::core::LibraryStore store;
         std::string error;
-        CHECK(store.Load(path, &error));
+        CHECK(store.Load(dbPath, jsonPath, &error));
         CHECK(store.Data().tracks.size() == 1);
         CHECK(store.Data().tracks[0].title == "晴天");
         CHECK(store.Data().tracks[0].playCount == 2);
@@ -324,7 +332,152 @@ void TestLibrary() {
         CHECK(store.DeletePlaylist(userPlaylistId));
     }
 
-    std::remove(path.c_str());
+    // Reopen once more: the write-through delete and the stats must have stuck.
+    {
+        wm::core::LibraryStore store;
+        std::string error;
+        CHECK(store.Load(dbPath, jsonPath, &error));
+        CHECK(store.Data().tracks.size() == 1);
+        CHECK(store.Data().tracks[0].playCount == 2);
+        CHECK(store.Data().playlists.size() == 2); // built-ins only
+    }
+
+    std::remove(dbPath.c_str());
+    std::remove(jsonPath.c_str());
+    std::remove((jsonPath + ".migrated.bak").c_str());
+    std::remove((dbPath + ".corrupt.bak").c_str());
+}
+
+void TestLibrarySqliteMigration() {
+    std::cout << "[LibraryStore sqlite migration]\n";
+
+    const std::string base = std::string(std::getenv("TEMP") ? std::getenv("TEMP") : "/tmp");
+    const std::string dbPath = base + "/wm_migrate_test.db";
+    const std::string jsonPath = base + "/wm_migrate_test.json";
+    std::remove(dbPath.c_str());
+    std::remove(jsonPath.c_str());
+    std::remove((jsonPath + ".migrated.bak").c_str());
+
+    // A pre-upgrade library.json: favorites, play counts, playlist order.
+    {
+        std::ofstream out(jsonPath, std::ios::binary | std::ios::trunc);
+        out << R"({
+  "version": 1,
+  "scanFolders": [ "C:\\Music", "D:\\Rips" ],
+  "tracks": [
+    { "id": "aa", "title": "A", "artist": "X", "album": "Al", "filePath": "C:\\Music\\a.mp3",
+      "lyricPath": "", "durationMs": 1000, "dateAdded": 100, "lastPlayed": 7,
+      "playCount": 3, "favorite": true, "bitrateKbps": 320, "fileSize": 12345 },
+    { "id": "bb", "title": "B", "artist": "Y", "album": "", "filePath": "C:\\Music\\b.mp3",
+      "lyricPath": "", "durationMs": 2000, "dateAdded": 200, "lastPlayed": 42,
+      "playCount": 0, "favorite": false, "bitrateKbps": 0, "fileSize": 0 }
+  ],
+  "playlists": [
+    { "id": "pl:user", "name": "我的歌单", "kind": 0, "createdAt": 5, "trackIds": [ "bb", "aa" ] }
+  ]
+})";
+    }
+
+    {
+        wm::core::LibraryStore store;
+        std::string error;
+        CHECK(store.Load(dbPath, jsonPath, &error));
+        CHECK(store.Data().tracks.size() == 2);
+        CHECK(store.Data().scanFolders.size() == 2);
+        CHECK(store.FindTrack("aa") != nullptr);
+        CHECK(store.FindTrack("aa")->favorite);
+        CHECK(store.FindTrack("aa")->playCount == 3);
+        CHECK(store.FindPlaylist("pl:user") != nullptr);
+        CHECK(store.FindPlaylist("pl:user")->trackIds.size() == 2);
+        CHECK(store.FindPlaylist("pl:user")->trackIds[0] == "bb"); // order preserved
+
+        // The JSON file was moved to the rollback copy.
+        CHECK(std::filesystem::exists(jsonPath + ".migrated.bak"));
+        CHECK(!std::filesystem::exists(jsonPath));
+    }
+
+    // Second start: the database exists, nothing is re-imported.
+    {
+        wm::core::LibraryStore store;
+        std::string error;
+        CHECK(store.Load(dbPath, jsonPath, &error));
+        CHECK(store.Data().tracks.size() == 2);
+        CHECK(store.Data().scanFolders.size() == 2);
+        CHECK(store.FindTrack("aa")->favorite);
+        CHECK(store.FindTrack("aa")->playCount == 3);
+        CHECK(store.FindPlaylist("pl:user")->trackIds[0] == "bb");
+
+        // Write-through mutations must reach the database.
+        store.MarkPlayed("bb", 1000);
+        CHECK(store.Save(&error));
+    }
+
+    // Third start: the mutation survived.
+    {
+        wm::core::LibraryStore store;
+        std::string error;
+        CHECK(store.Load(dbPath, jsonPath, &error));
+        CHECK(store.FindTrack("bb")->playCount == 1);
+        CHECK(store.FindTrack("bb")->lastPlayed == 1000);
+    }
+
+    std::remove(dbPath.c_str());
+    std::remove(jsonPath.c_str());
+    std::remove((jsonPath + ".migrated.bak").c_str());
+}
+
+void TestLibrarySqliteCorruptFallback() {
+    std::cout << "[LibraryStore corrupt db fallback]\n";
+
+    const std::string base = std::string(std::getenv("TEMP") ? std::getenv("TEMP") : "/tmp");
+    const std::string dbPath = base + "/wm_corrupt_test.db";
+    const std::string jsonPath = base + "/wm_corrupt_test.json";
+    std::remove(dbPath.c_str());
+    std::remove((dbPath + ".corrupt.bak").c_str());
+    std::remove(jsonPath.c_str());
+    std::remove((jsonPath + ".migrated.bak").c_str());
+
+    {
+        std::ofstream out(jsonPath, std::ios::binary | std::ios::trunc);
+        out << R"({
+  "version": 1,
+  "scanFolders": [ "C:\\Music" ],
+  "tracks": [
+    { "id": "cc", "title": "C", "artist": "Z", "album": "", "filePath": "C:\\Music\\c.mp3",
+      "lyricPath": "", "durationMs": 3000, "dateAdded": 300, "lastPlayed": 0,
+      "playCount": 9, "favorite": false, "bitrateKbps": 0, "fileSize": 0 }
+  ],
+  "playlists": []
+})";
+    }
+    {
+        std::ofstream out(dbPath, std::ios::binary | std::ios::trunc);
+        out << "this is definitely not a sqlite database, just noise";
+    }
+
+    {
+        wm::core::LibraryStore store;
+        std::string error;
+        CHECK(store.Load(dbPath, jsonPath, &error)); // recovered from the JSON copy
+        CHECK(store.Data().tracks.size() == 1);
+        CHECK(store.FindTrack("cc")->playCount == 9);
+        CHECK(std::filesystem::exists(dbPath + ".corrupt.bak"));
+        CHECK(store.Save(&error));
+    }
+
+    // Next start uses the rebuilt database.
+    {
+        wm::core::LibraryStore store;
+        std::string error;
+        CHECK(store.Load(dbPath, jsonPath, &error));
+        CHECK(store.Data().tracks.size() == 1);
+        CHECK(store.FindTrack("cc")->playCount == 9);
+    }
+
+    std::remove(dbPath.c_str());
+    std::remove((dbPath + ".corrupt.bak").c_str());
+    std::remove(jsonPath.c_str());
+    std::remove((jsonPath + ".migrated.bak").c_str());
 }
 
 void TestPlayQueue() {
@@ -571,6 +724,8 @@ int main() {
     TestLyrics();
     TestJson();
     TestLibrary();
+    TestLibrarySqliteMigration();
+    TestLibrarySqliteCorruptFallback();
     TestPlayQueue();
     TestPlayQueuePeekNext();
 

@@ -28,11 +28,14 @@
 #include "Models/OnlineTrackItem.h"
 #include "Models/TrackItem.h"
 
+#include <wm/core/OnlineSources.h>
 #include <wm/core/ProviderAdapter.h>
 
 #include <filesystem>
 #include <functional>
 #include <map>
+#include <memory>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -61,7 +64,7 @@ namespace wm::app
         /// Free-form description of the adapter at |index| (search hints,
         /// licensing), shown under the search box.
         hstring AdapterNoteAt(int32_t index) const;
-        /// One line describing what was loaded, for the discover page.
+        /// One line describing what was loaded, for the 在线 page.
         hstring StatusText() const;
         std::vector<std::wstring> SearchPaths() const noexcept { return m_searchPaths; }
 
@@ -79,16 +82,14 @@ namespace wm::app
         /// (adapter "preview": "cache") because the host rejects players.
         bool CachesPreview(hstring const& adapterId) const;
 
+        /// The adapter's display name ("名称"), falling back to |adapterId|.
+        hstring AdapterNameOf(hstring const& adapterId) const;
+
         /// Downloads the file of |item| into the app's PreviewCache and returns
         /// the local path, or an empty string on failure. Already cached files
         /// are returned as-is.
         winrt::Windows::Foundation::IAsyncOperation<hstring>
             CachePreviewAsync(winrt::w_music::OnlineTrackItem item);
-
-        /// Fetches the file into the app's Downloads folder and adds it to the
-        /// local library. Returns nullptr when the download or the import fails.
-        winrt::Windows::Foundation::IAsyncOperation<winrt::w_music::TrackItem>
-            DownloadAsync(winrt::w_music::OnlineTrackItem item);
 
         /// Streams the remote url through the player without downloading it.
         void PlayOnline(winrt::w_music::OnlineTrackItem const& item);
@@ -100,20 +101,47 @@ namespace wm::app
         /// QqOnlineApi / Net24Api objects).
         wm::core::FetchFn Transport() const;
 
+        /// QqSource pre-wired with the persisted login session (when present),
+        /// so preview / direct-url / download-queue requests honour the
+        /// logged-in account.
+        wm::core::QqSource MakeQqSource() const;
+
+        /// The built-in lossless site source, built from the persisted base
+        /// URL and cached here so the page and the download queue share one
+        /// resolve cache. ResetNet24() drops it after a settings change.
+        wm::core::Net24Source& Net24();
+        void ResetNet24();
+
         /// The download target directory (created on demand):
         /// %LOCALAPPDATA%\w-music\Downloads.
         std::wstring DownloadsDirectory() const;
 
-        /// Streams |url| to |filePath| with |headers| (e.g. the browser-ish
-        /// UA/Referer pairs the sources require). Reports progress as a 0..1
-        /// fraction from any worker thread; |expectedBytes| is the fallback
-        /// denominator when the server sends no Content-Length. Returns false
-        /// on any failure (the file is removed again).
+        /// Streams |url| to |filePath|, resuming from an existing
+        /// "<filePath>.part" when the server honours range requests (a plain
+        /// 200 answer restarts from zero). Reports progress as a 0..1 fraction
+        /// of the whole file from any worker thread; |isCancelled| is polled
+        /// between chunks and keeps the .part file when it fires, so a later
+        /// call can resume. On success the .part is renamed onto |filePath|;
+        /// on a failure it is kept too (the download queue decides whether to
+        /// retry or delete it). Returns false on failure; |error| says why.
         bool DownloadUrlToFile(std::wstring const& filePath,
                                std::string const& url,
                                std::map<std::string, std::string> const& headers,
                                std::uint64_t expectedBytes,
-                               std::function<void(double)> progress) const;
+                               std::function<void(double)> progress,
+                               std::function<bool()> isCancelled = nullptr,
+                               std::wstring* error = nullptr) const;
+
+        /// The download queue's adapter pipeline: resolves |item| to a direct
+        /// URL when needed, streams it to "<targetBase><ext of url>" and
+        /// writes the adapter's .lrc next to it when available. Returns the
+        /// final file path, empty on failure. Blocks on HTTP round trips, so
+        /// co_await it from a background thread.
+        winrt::Windows::Foundation::IAsyncOperation<winrt::hstring>
+            DownloadAdapterTrackAsync(winrt::w_music::OnlineTrackItem item,
+                                      std::wstring targetBase,
+                                      std::function<void(double)> progress,
+                                      std::function<bool()> isCancelled);
 
     private:
         wm::core::ProviderAdapter const* Find(hstring const& adapterId) const;
@@ -128,5 +156,11 @@ namespace wm::app
         std::vector<LoadedAdapter> m_adapters;
         std::vector<std::wstring> m_searchPaths;
         std::wstring m_status;
+
+        /// Shared lossless-site handle; guarded because the download queue's
+        /// workers reach it from background threads.
+        std::mutex m_net24Mutex;
+        std::unique_ptr<wm::core::Net24Source> m_net24;
+        std::wstring m_net24BaseUrl;
     };
 } // namespace wm::app

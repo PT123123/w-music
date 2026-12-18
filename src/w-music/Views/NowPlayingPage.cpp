@@ -1078,7 +1078,7 @@ namespace winrt::w_music::implementation
     {
         auto lifetime = get_strong();
         // 结构视图只关心正在播的这一首：引擎按文件分析，先把当前这首给扫了，
-        // 整个曲库的逐首分析留在「个性推荐」页的「分析曲库」里。
+        // 整个曲库的逐首分析留在「推荐」页的「分析曲库」里。
         auto track = wm::app::Player().CurrentTrack();
         std::wstring const path = track ? std::wstring{ track.FilePath() } : std::wstring{};
         if (path.empty())

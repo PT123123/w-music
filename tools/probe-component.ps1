@@ -42,7 +42,7 @@ $ErrorActionPreference = $prev
 Write-Host "cppwinrt exit=$LASTEXITCODE"
 Write-Host "--- files ---"
 Get-ChildItem $out -Recurse -File | ForEach-Object { Write-Host "  $($_.FullName.Substring($out.Length+1))" }
-foreach ($f in @('Views\DiscoverPage.g.cpp','DiscoverPage.g.cpp','w_music\DiscoverPage.g.h')) {
+foreach ($f in @('Views\LibraryPage.g.cpp','LibraryPage.g.cpp','w_music\LibraryPage.g.h')) {
     $p = Join-Path $out $f
     if (Test-Path $p) {
         Write-Host "===== $f (first 40 lines) ====="

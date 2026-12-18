@@ -7,7 +7,11 @@
     xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
     mc:Ignorable="d">
 
-    <!-- 页面背景一律透明，露出 MainWindow 根节点的主题渐变 -->
+    <!-- 页面背景一律透明，露出 MainWindow 根节点的主题渐变。
+         这一页只回答一件事：我的曲库里有哪些歌，怎么从里面挑一首来放。
+         原来的「发现音乐」页（横幅 + 每日推荐/最近添加/常听三张卡片）内容也是本地曲库，
+         已并到这里：那三张卡片是同一批歌的三种排法，现在是「视图切换」三枚胶囊，
+         「每日推荐」只是随机抽样，改成「随机放一批」这个动作。 -->
     <Grid Background="Transparent">
         <Grid.ColumnDefinitions>
             <ColumnDefinition Width="228" />
@@ -26,17 +30,15 @@
                     <RowDefinition Height="Auto" />
                 </Grid.RowDefinitions>
 
-                <Button x:Name="ShowAllButton"
-                        Grid.Row="0"
-                        HorizontalAlignment="Stretch"
-                        Margin="12,12,12,6"
-                        Padding="12,8"
-                        HorizontalContentAlignment="Left">
-                    <StackPanel Orientation="Horizontal" Spacing="8">
-                        <FontIcon Glyph="&#xE8D6;" FontSize="15" Foreground="{ThemeResource WmAccentBrush}" />
-                        <TextBlock Text="全部音乐" FontWeight="SemiBold" FontSize="14" />
-                    </StackPanel>
-                </Button>
+                <!-- 左栏只管歌单。「全部音乐」这个说法在右边已经是标题和胶囊了，
+                     这里再放一个同名按钮只会让人以为有两处入口，所以只留一个栏目名。 -->
+                <TextBlock x:Name="PlaylistHeaderText"
+                           Grid.Row="0"
+                           Text="歌单"
+                           FontSize="13"
+                           FontWeight="SemiBold"
+                           Opacity="0.75"
+                           Margin="16,14,12,6" />
 
                 <ListView x:Name="PlaylistList"
                           Grid.Row="1"
@@ -71,108 +73,221 @@
                 <StackPanel Grid.Row="2" Margin="12,8,12,12" Spacing="6">
                     <Button x:Name="NewPlaylistButton" Content="新建歌单" HorizontalAlignment="Stretch"
                             Style="{StaticResource QqAccentButtonStyle}" FontWeight="SemiBold" />
-                    <Button x:Name="DeletePlaylistButton" Content="删除歌单" HorizontalAlignment="Stretch" />
+                    <Button x:Name="DeletePlaylistButton" Content="删除歌单" HorizontalAlignment="Stretch"
+                            ToolTipService.ToolTip="先在左边选一个自己建的歌单（内置的两个删不掉）" />
                 </StackPanel>
             </Grid>
         </Border>
 
-        <!-- ===== 右侧：曲目 ===== -->
+        <!-- ===== 右侧：曲库内容 ===== -->
         <Grid Grid.Column="1">
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="*" />
+                <RowDefinition Height="Auto" />
             </Grid.RowDefinitions>
 
-            <!-- 标题栏 -->
+            <!-- 头部：现在看的是哪一批歌 + 能对它做什么 -->
             <Border Grid.Row="0"
-                    Padding="24,16"
-                    Background="Transparent"
+                    Padding="24,14"
                     BorderBrush="{ThemeResource WmBorderBrush}"
                     BorderThickness="0,0,0,1">
+                <StackPanel Spacing="10">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Grid.Column="0" Spacing="2" VerticalAlignment="Center">
+                            <TextBlock x:Name="ListTitle"
+                                       Text="全部音乐"
+                                       FontSize="20"
+                                       FontWeight="SemiBold" />
+                            <TextBlock x:Name="ListSubtitle"
+                                       FontSize="12"
+                                       Opacity="0.6"
+                                       TextTrimming="CharacterEllipsis"
+                                       Text="本机曲库" />
+                        </StackPanel>
+                        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                            <Button x:Name="AddFolderButton" Content="添加音乐文件夹"
+                                    Click="OnAddFolderClick" Padding="14,6"
+                                    ToolTipService.ToolTip="选一个本机音乐目录，第一次加进来会逐个扫描文件" />
+                            <Button x:Name="RescanButton" Content="重新扫描"
+                                    Click="OnRescanClick" Padding="14,6"
+                                    ToolTipService.ToolTip="再扫一遍已添加的目录，只补新文件，不清掉收藏和播放次数" />
+                            <Button x:Name="ShuffleButton" Content="随机放一批"
+                                    Click="OnShuffleClick" Padding="14,6"
+                                    ToolTipService.ToolTip="从曲库里随机挑 20 首连着放" />
+                            <Button x:Name="PlayPlaylistButton" Padding="16,6"
+                                    Style="{StaticResource QqAccentButtonStyle}"
+                                    Click="OnPlayClicked">
+                                <StackPanel Orientation="Horizontal" Spacing="6">
+                                    <FontIcon Glyph="&#xE768;" FontSize="14" />
+                                    <TextBlock x:Name="PlayButtonText" Text="播放全部音乐" />
+                                </StackPanel>
+                            </Button>
+                            <ProgressRing x:Name="ScanRing"
+                                          Width="18" Height="18"
+                                          IsActive="{x:Bind ViewModel.IsScanning, Mode=OneWay}"
+                                          VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Grid>
+
+                    <!-- 第二行：搜索框 + 右边的「现在看的是哪一批」。
+                         看曲库时是三枚排法胶囊；选中了歌单时换成一枚返回胶囊——
+                         两样东西占同一个位置，切换时版面不会跳。 -->
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <AutoSuggestBox x:Name="SearchBox"
+                                        Grid.Column="0"
+                                        Width="320"
+                                        PlaceholderText="搜标题 / 歌手 / 专辑"
+                                        QueryIcon="Find"
+                                        TextChanged="OnSearchChanged" />
+                        <StackPanel Grid.Column="1"
+                                    Orientation="Horizontal" Spacing="6"
+                                    HorizontalAlignment="Right">
+                            <StackPanel x:Name="ViewChips" Orientation="Horizontal" Spacing="6">
+                                <ToggleButton x:Name="ViewAllChip" Tag="all" Click="OnViewChipClick"
+                                              Content="全部" FontSize="12" Padding="12,4" MinWidth="0" Height="30"
+                                              ToolTipService.ToolTip="按曲库里记录的顺序列出全部歌曲" />
+                                <ToggleButton x:Name="ViewRecentChip" Tag="recent" Click="OnViewChipClick"
+                                              Content="最近添加" FontSize="12" Padding="12,4" MinWidth="0" Height="30"
+                                              ToolTipService.ToolTip="刚加进来的排在前面" />
+                                <ToggleButton x:Name="ViewTopChip" Tag="top" Click="OnViewChipClick"
+                                              Content="常听" FontSize="12" Padding="12,4" MinWidth="0" Height="30"
+                                              ToolTipService.ToolTip="播放次数多的排在前面" />
+                            </StackPanel>
+                            <!-- 从歌单回到曲库：歌单里没有「全部/最近添加/常听」这回事，
+                                 所以这里换成一枚返回胶囊，而不是把三枚胶囊留在那儿骗人。 -->
+                            <Button x:Name="BackToLibraryButton"
+                                    Visibility="Collapsed"
+                                    FontSize="12" Padding="12,4" MinWidth="0" Height="30"
+                                    Background="Transparent" BorderThickness="0"
+                                    Foreground="{ThemeResource WmAccentBrush}"
+                                    ToolTipService.ToolTip="回到曲库，不看歌单">
+                                <StackPanel Orientation="Horizontal" Spacing="6">
+                                    <FontIcon Glyph="&#xE72B;" FontSize="12" />
+                                    <TextBlock Text="全部音乐" />
+                                </StackPanel>
+                            </Button>
+                        </StackPanel>
+                    </Grid>
+                </StackPanel>
+            </Border>
+
+            <!-- 曲目表 -->
+            <Grid Grid.Row="1">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                </Grid.RowDefinitions>
+
+                <!-- 列头 -->
+                <Border Grid.Row="0"
+                        Padding="24,8"
+                        BorderBrush="{ThemeResource WmBorderBrush}"
+                        BorderThickness="0,0,0,1">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="180" />
+                            <ColumnDefinition Width="150" />
+                            <ColumnDefinition Width="60" />
+                            <ColumnDefinition Width="110" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Grid.Column="0" Text="标题" FontSize="11" Opacity="0.55" />
+                        <TextBlock Grid.Column="1" Text="艺术家" FontSize="11" Opacity="0.55" />
+                        <TextBlock Grid.Column="2" Text="专辑" FontSize="11" Opacity="0.55" />
+                        <TextBlock Grid.Column="3" Text="时长" FontSize="11" Opacity="0.55" HorizontalAlignment="Right" />
+                        <TextBlock Grid.Column="4" Text="操作" FontSize="11" Opacity="0.55" HorizontalAlignment="Right" />
+                    </Grid>
+                </Border>
+
+                <ListView x:Name="TrackList"
+                          Grid.Row="1"
+                          Margin="8,4,8,0"
+                          SelectionMode="None"
+                          IsItemClickEnabled="True"
+                          ItemContainerStyle="{StaticResource QqTrackContainerStyle}">
+                    <ListView.ItemTemplate>
+                        <DataTemplate x:DataType="local:TrackItem">
+                            <Grid Padding="16,4">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="180" />
+                                    <ColumnDefinition Width="150" />
+                                    <ColumnDefinition Width="60" />
+                                    <ColumnDefinition Width="110" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Grid.Column="0" Text="{x:Bind Title}" FontSize="13" TextTrimming="CharacterEllipsis" />
+                                <TextBlock Grid.Column="1" Text="{x:Bind Artist}" FontSize="12" Opacity="0.7" TextTrimming="CharacterEllipsis" />
+                                <TextBlock Grid.Column="2" Text="{x:Bind Album}" FontSize="12" Opacity="0.55" TextTrimming="CharacterEllipsis" />
+                                <TextBlock Grid.Column="3" Text="{x:Bind DurationText}" FontSize="12" Opacity="0.6" HorizontalAlignment="Right" />
+                                <StackPanel Grid.Column="4" Orientation="Horizontal" Spacing="2" HorizontalAlignment="Right">
+                                    <Button Tag="{x:Bind Id}" Click="OnFavoriteClick" Width="32" Height="32" CornerRadius="16" Padding="0"
+                                            Background="Transparent" BorderThickness="0" ToolTipService.ToolTip="喜欢">
+                                        <FontIcon Glyph="&#xEB51;" FontSize="14" />
+                                    </Button>
+                                    <Button Tag="{x:Bind Id}" Click="OnAddToPlaylistClick" Width="32" Height="32" CornerRadius="16" Padding="0"
+                                            Background="Transparent" BorderThickness="0" ToolTipService.ToolTip="添加到歌单">
+                                        <FontIcon Glyph="&#xE710;" FontSize="14" />
+                                    </Button>
+                                </StackPanel>
+                            </Grid>
+                        </DataTemplate>
+                    </ListView.ItemTemplate>
+                </ListView>
+
+                <!-- 空状态：先说事实，再说下一步 -->
+                <StackPanel x:Name="EmptyPanel"
+                            Grid.Row="1"
+                            HorizontalAlignment="Center" VerticalAlignment="Center"
+                            Spacing="8" MaxWidth="440"
+                            Visibility="Collapsed">
+                    <FontIcon Glyph="&#xE8D6;" FontSize="30"
+                              Foreground="{ThemeResource WmAccentBrush}"
+                              HorizontalAlignment="Center" />
+                    <TextBlock x:Name="EmptyTitle" Text="曲库还是空的"
+                               FontSize="16" FontWeight="SemiBold"
+                               HorizontalAlignment="Center" />
+                    <TextBlock x:Name="EmptyHint" TextWrapping="Wrap" TextAlignment="Center"
+                               FontSize="12.5" Opacity="0.7"
+                               Text="选一个本机音乐目录，扫完就能在这里挑歌。" />
+                    <Button x:Name="EmptyActionButton" Content="添加音乐文件夹"
+                            HorizontalAlignment="Center"
+                            Style="{StaticResource QqAccentButtonStyle}" FontWeight="SemiBold"
+                            Click="OnAddFolderClick" />
+                </StackPanel>
+            </Grid>
+
+            <!-- 底栏：进度与计数下沉到这里，不占主视线 -->
+            <Border Grid.Row="2"
+                    Padding="24,8"
+                    BorderBrush="{ThemeResource WmBorderBrush}"
+                    BorderThickness="0,1,0,0">
                 <Grid>
                     <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="*" />
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
-                    <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="14">
-                        <Button x:Name="PlayPlaylistButton" Padding="16,8"
-                                Style="{StaticResource QqAccentButtonStyle}">
-                            <StackPanel Orientation="Horizontal" Spacing="6">
-                                <FontIcon Glyph="&#xE768;" FontSize="14" />
-                                <TextBlock Text="播放" />
-                            </StackPanel>
-                        </Button>
-                        <TextBlock x:Name="ListTitle"
-                                   Text="全部音乐"
-                                   FontSize="20"
-                                   FontWeight="SemiBold"
-                                   VerticalAlignment="Center" />
-                    </StackPanel>
-                    <TextBlock Grid.Column="2"
+                    <TextBlock x:Name="StatusText"
+                               Grid.Column="0"
                                Text="{x:Bind ViewModel.StatusText, Mode=OneWay}"
-                               FontSize="12"
-                               Opacity="0.65"
+                               FontSize="12" Opacity="0.7"
+                               TextTrimming="CharacterEllipsis"
                                VerticalAlignment="Center" />
+                    <TextBlock x:Name="CountText"
+                               Grid.Column="1"
+                               FontSize="12" Opacity="0.55"
+                               VerticalAlignment="Center"
+                               Text="0 首" />
                 </Grid>
             </Border>
-
-            <!-- 列头 -->
-            <Border Grid.Row="1"
-                    VerticalAlignment="Top"
-                    Padding="24,10"
-                    BorderBrush="{ThemeResource WmBorderBrush}"
-                    BorderThickness="0,0,0,1">
-                <Grid>
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="180" />
-                        <ColumnDefinition Width="150" />
-                        <ColumnDefinition Width="60" />
-                        <ColumnDefinition Width="110" />
-                    </Grid.ColumnDefinitions>
-                    <TextBlock Grid.Column="0" Text="标题" FontSize="11" Opacity="0.55" />
-                    <TextBlock Grid.Column="1" Text="艺术家" FontSize="11" Opacity="0.55" />
-                    <TextBlock Grid.Column="2" Text="专辑" FontSize="11" Opacity="0.55" />
-                    <TextBlock Grid.Column="3" Text="时长" FontSize="11" Opacity="0.55" HorizontalAlignment="Right" />
-                    <TextBlock Grid.Column="4" Text="操作" FontSize="11" Opacity="0.55" HorizontalAlignment="Right" />
-                </Grid>
-            </Border>
-
-            <ListView x:Name="TrackList"
-                      Grid.Row="1"
-                      Margin="8,36,8,0"
-                      SelectionMode="None"
-                      IsItemClickEnabled="True"
-                      ItemContainerStyle="{StaticResource QqTrackContainerStyle}">
-                <ListView.ItemTemplate>
-                    <DataTemplate x:DataType="local:TrackItem">
-                        <Grid Padding="16,4">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="180" />
-                                <ColumnDefinition Width="150" />
-                                <ColumnDefinition Width="60" />
-                                <ColumnDefinition Width="110" />
-                            </Grid.ColumnDefinitions>
-                            <TextBlock Grid.Column="0" Text="{x:Bind Title}" FontSize="13" TextTrimming="CharacterEllipsis" />
-                            <TextBlock Grid.Column="1" Text="{x:Bind Artist}" FontSize="12" Opacity="0.7" TextTrimming="CharacterEllipsis" />
-                            <TextBlock Grid.Column="2" Text="{x:Bind Album}" FontSize="12" Opacity="0.55" TextTrimming="CharacterEllipsis" />
-                            <TextBlock Grid.Column="3" Text="{x:Bind DurationText}" FontSize="12" Opacity="0.6" HorizontalAlignment="Right" />
-                            <StackPanel Grid.Column="4" Orientation="Horizontal" Spacing="2" HorizontalAlignment="Right">
-                                <Button Tag="{x:Bind Id}" Click="OnFavoriteClick" Width="32" Height="32" CornerRadius="16" Padding="0"
-                                        Background="Transparent" BorderThickness="0" ToolTipService.ToolTip="喜欢">
-                                    <FontIcon Glyph="&#xEB51;" FontSize="14" />
-                                </Button>
-                                <Button Tag="{x:Bind Id}" Click="OnAddToPlaylistClick" Width="32" Height="32" CornerRadius="16" Padding="0"
-                                        Background="Transparent" BorderThickness="0" ToolTipService.ToolTip="添加到歌单">
-                                    <FontIcon Glyph="&#xE710;" FontSize="14" />
-                                </Button>
-                            </StackPanel>
-                        </Grid>
-                    </DataTemplate>
-                </ListView.ItemTemplate>
-            </ListView>
         </Grid>
     </Grid>
 </Page>

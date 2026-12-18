@@ -22,10 +22,25 @@ namespace winrt::w_music::implementation
                          winrt::Microsoft::UI::Xaml::RoutedEventArgs const& args);
         void OnDislikeClick(winrt::Windows::Foundation::IInspectable const& sender,
                             winrt::Microsoft::UI::Xaml::RoutedEventArgs const& args);
+        void OnSaveEngineDirClick(winrt::Windows::Foundation::IInspectable const& sender,
+                                  winrt::Microsoft::UI::Xaml::RoutedEventArgs const& args);
+        void OnOpenEngineDirClick(winrt::Windows::Foundation::IInspectable const& sender,
+                                  winrt::Microsoft::UI::Xaml::RoutedEventArgs const& args);
+        /// Restarting waits for the engine to come back, so it is a coroutine.
+        winrt::fire_and_forget OnRestartEngineClick(winrt::Windows::Foundation::IInspectable const& sender,
+                                                    winrt::Microsoft::UI::Xaml::RoutedEventArgs const& args);
+        void OnPrewarmToggled(winrt::Windows::Foundation::IInspectable const& sender,
+                              winrt::Microsoft::UI::Xaml::RoutedEventArgs const& args);
 
     private:
         void OnViewModelPropertyChanged(winrt::Windows::Foundation::IInspectable const& sender,
                                         winrt::Microsoft::UI::Xaml::Data::PropertyChangedEventArgs const& args);
+        /// Repaints the engine strip: stage, port, last error, cache path and
+        /// which of the three config sources the directory came from.
+        void UpdateEngineUi();
+        /// Where the engine directory currently comes from: env var, settings
+        /// or the default location.
+        std::wstring EngineDirSource() const;
         void OnItemClick(winrt::Windows::Foundation::IInspectable const& sender,
                          winrt::Microsoft::UI::Xaml::Controls::ItemClickEventArgs const& args);
         /// Category chips are built in code, not bound: the engine's list grows
@@ -44,6 +59,9 @@ namespace winrt::w_music::implementation
         static winrt::Windows::Foundation::IInspectable ItemOf(winrt::Windows::Foundation::IInspectable const& sender);
 
         winrt::event_token m_propertyToken{};
+        /// True while the engine strip is being filled from code: setting
+        /// PrewarmToggle programmatically must not look like a user action.
+        bool m_fillingEngineUi = false;
     };
 }
 

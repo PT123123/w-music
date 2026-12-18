@@ -11,7 +11,6 @@
 #include <cstdint>
 #include "ViewModels/LibraryViewModel.h"
 #include "ViewModels/PlayerViewModel.h"
-#include "Views/DiscoverPage.h"
 #include "Views/LibraryPage.h"
 #include "Views/NowPlayingPage.h"
 #include "Views/OnlinePage.h"
@@ -274,8 +273,8 @@ namespace winrt::w_music::implementation
         wm::app::Diag("loaded enter");
         using namespace winrt::w_music::implementation;
         wm::app::LibraryVm().InitializeAsync(AppWindow().Id());
-        NavView().SelectedItem(DiscoverNavItem());
-        NavigateTo(hstring{ L"discover" });
+        NavView().SelectedItem(LibraryNavItem());
+        NavigateTo(hstring{ L"library" });
 
         // Kick off the WASAPI loopback capture for the spectrum.
         winrt::get_self<implementation::PlayerViewModel>(wm::app::Player())->StartSpectrum();
@@ -304,7 +303,7 @@ namespace winrt::w_music::implementation
             AppWindow().Closing({ this, &MainWindow::OnAppWindowClosing });
         }
 
-        // 上次打开过「个性推荐」就把引擎在后台拉起来：冷启动要 5～10 秒，
+        // 上次打开过「推荐」就把引擎在后台拉起来：冷启动要 5～10 秒，
         // 让它在窗口出来后就跑，用户点到那页时已经是热的。PrewarmAsync 立刻
         // 切到后台线程，UI 不等待；没用过这页的人不会被塞一个常驻 Python。
         if (wm::app::Settings().RecommendPrewarm())
@@ -381,11 +380,7 @@ namespace winrt::w_music::implementation
 
     void MainWindow::NavigateTo(hstring const& tag)
     {
-        if (tag == L"discover")
-        {
-            ContentFrame().Navigate(winrt::xaml_typename<w_music::DiscoverPage>());
-        }
-        else if (tag == L"recommend")
+        if (tag == L"recommend")
         {
             ContentFrame().Navigate(winrt::xaml_typename<w_music::RecommendPage>());
         }

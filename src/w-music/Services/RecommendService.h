@@ -218,7 +218,7 @@ namespace wm::app
         };
         Stage CurrentStage() const noexcept { return static_cast<Stage>(m_stage.load()); }
         /// Starts the engine without waiting for the page -- the app calls this
-        /// in the background once the user has shown they use 个性推荐.
+        /// in the background once the user has shown they use 推荐.
         winrt::Windows::Foundation::IAsyncAction PrewarmAsync();
 
         // ---- disk cache (%LOCALAPPDATA%\w-music\recommend-cache.json) ----
@@ -297,13 +297,15 @@ namespace wm::app
         /// POST /v1/feed/feedback ("like" / "dislike" / "play" / ...). Fire
         /// and forget from the UI's perspective; failures only set LastError.
         winrt::Windows::Foundation::IAsyncAction
-            SendFeedbackAsync(hstring trackId, hstring eventId);
+            SendFeedbackAsync(hstring trackId, hstring eventId,
+                              double playSeconds = -1.0, double completionRatio = -1.0);
 
         /// Same endpoint for tracks the w-music library knows only by path
         /// (engine ids are content hashes w-music cannot compute): the engine
         /// resolves file_path -> track_id itself. Fire and forget.
         winrt::Windows::Foundation::IAsyncAction
-            SendFeedbackForPathAsync(hstring filePath, hstring eventId);
+            SendFeedbackForPathAsync(hstring filePath, hstring eventId,
+                                     double playSeconds = -1.0, double completionRatio = -1.0);
 
         /// POST /v1/feed/reset?scope=all.
         winrt::Windows::Foundation::IAsyncAction ResetTasteAsync();
@@ -326,7 +328,7 @@ namespace wm::app
         /// on demand, leave tracks that already carry a full curve untouched,
         /// and POST /v1/tracks/index for the rest. The structure view only
         /// ever needs the song that is playing, so it never scans the whole
-        /// folder here -- the full-library pass lives on 个性推荐. Returns an
+        /// folder here -- the full-library pass lives on 推荐. Returns an
         /// error text; empty on success.
         winrt::Windows::Foundation::IAsyncOperation<hstring> AnalyzeTrackAsync(std::wstring filePath);
 

@@ -46,6 +46,18 @@ namespace winrt::w_music::implementation
             {
                 __debugbreak();
             }
+
+            // REGDB_E_PROXYNOTREG: a third-party IME (WeType) failing to register
+            // its TSF UI sink. Nothing the app can do about it, but XAML turns the
+            // stowed exception into a fail-fast and kills the process -- the app
+            // died this way every time a text input was on the page the app opens
+            // on. Swallow exactly this one; every other exception still terminates
+            // the app so real bugs keep their crash report.
+            if (e.Exception() == 0x80040155u)
+            {
+                e.Handled(true);
+                wm::app::Diag("handled: IME sink registration failure (REGDB_E_PROXYNOTREG)");
+            }
         });
     }
 

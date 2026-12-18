@@ -398,7 +398,7 @@ $mergedHdr = Join-Path $winmdDir 'w-music.h'
 $genComponent = Join-Path $GenDir 'component'
 $xamlDir = Join-Path $GenDir 'xaml'
 $foundationWinmd = Join-Path $GenDir 'wf\Windows.Foundation.winmd'
-$pages = @('DiscoverPage', 'RecommendPage', 'LibraryPage', 'NowPlayingPage', 'OnlinePage')
+$pages = @('RecommendPage', 'LibraryPage', 'NowPlayingPage', 'OnlinePage')
 $xamlNameOrder = @('App', 'MainWindow') + $pages
 
 if (-not $NoGen) {
@@ -407,7 +407,7 @@ if (-not $NoGen) {
     # Compile order is irrelevant here: midlrt sees one translation unit with all
     # sources #included, in this order (dependencies first, for clarity only).
     $idlOrder = @('Models.idl', 'ViewModels.idl',
-                  'Views\DiscoverPage.idl', 'Views\RecommendPage.idl',
+                  'Views\RecommendPage.idl',
                   'Views\LibraryPage.idl',
                   'Views\NowPlayingPage.idl', 'Views\OnlinePage.idl',
                   'App.idl', 'MainWindow.idl')
@@ -468,7 +468,6 @@ if (-not $NoGen) {
         -LogPath (Join-Path $xamlDir 'xamlc.log') -InvokeNative ${function:Invoke-Native} | Out-Null
 
     $pub = Publish-XamlCodegen -FromDir $xamlDir -ToDir (Join-Path $genComponent 'w_music') -Names $xamlNameOrder
-    Write-Host "xaml     : $((Get-ChildItem $xamlDir -Filter '*.xbf').Count) xbf, $((Get-ChildItem $xamlDir -Filter '*.xaml.g.hpp').Count) impl headers ($pub published)"
 
     # module.g.cpp includes w_music.<Class>.h factory headers that cppwinrt only
     # emits for *activatable* classes; this app declares its factory glue by hand
@@ -477,7 +476,7 @@ if (-not $NoGen) {
         'App' = 'App.h'; 'MainWindow' = 'MainWindow.h'
         # The markup compiler's own provider header carries the factory glue.
         'XamlMetaDataProvider' = 'w_music\XamlMetaDataProvider.h'
-        'DiscoverPage' = 'Views\DiscoverPage.h'; 'RecommendPage' = 'Views\RecommendPage.h'
+        'RecommendPage' = 'Views\RecommendPage.h'
         'LibraryPage' = 'Views\LibraryPage.h'
         'NowPlayingPage' = 'Views\NowPlayingPage.h'; 'OnlinePage' = 'Views\OnlinePage.h'
         'LibraryViewModel' = 'ViewModels\LibraryViewModel.h'; 'PlayerViewModel' = 'ViewModels\PlayerViewModel.h'
@@ -486,6 +485,7 @@ if (-not $NoGen) {
         'PlaylistItem' = 'Models\PlaylistItem.h'; 'QualityChipItem' = 'Models\QualityChipItem.h'
         'RecommendItem' = 'Models\RecommendItem.h'; 'CategoryItem' = 'Models\CategoryItem.h'
         'TrackItem' = 'Models\TrackItem.h'
+        'DownloadQueueItem' = 'Models\DownloadQueueItem.h'
     }
     $bridges = 0
     foreach ($cls in $factoryBridge.Keys) {
@@ -499,6 +499,43 @@ if (-not $NoGen) {
         if (Write-GeneratedFile (Join-Path $genComponent "w_music.$cls.h") $text) { $bridges++ }
     }
     Write-Host "factory  : $($factoryBridge.Count) bridge headers ($bridges rewritten)"
+
+    # --- 6b. drop generated leftovers of classes that no longer exist -------
+    # The generated trees are never wiped between builds, so a page that was
+    # deleted from $pages keeps its .xbf and .xaml.g.h* around -- and the deploy
+    # step would then ship that dead markup (it copies every XBF the headers
+    # point at). Anything whose class name is not in the current build is a
+    # leftover and gets deleted here.
+    $liveNames = @($xamlNameOrder) + @($factoryBridge.Keys) +
+                 @('XamlBindingInfo', 'XamlTypeInfo', 'XamlTypeInfo.Impl',
+                   'XamlMetaDataProvider', 'XamlLibMetadataProvider', 'module',
+                   'w-music')
+    $sweepDirs = @($xamlDir, (Join-Path $genComponent 'w_music'), $genComponent,
+                   (Join-Path $genComponent 'Views'), (Join-Path $genComponent 'ViewModels'),
+                   $winmdDir)
+    $swept = @()
+    foreach ($dir in $sweepDirs) {
+        if (-not (Test-Path $dir)) { continue }
+        foreach ($f in (Get-ChildItem $dir -File)) {
+            $base = $f.Name
+            foreach ($suffix in @('.xaml.g.hpp', '.xaml.g.h', '.g.cpp', '.g.h', '.xaml', '.xbf', '.winmd')) {
+                if ($base.EndsWith($suffix)) { $base = $base.Substring(0, $base.Length - $suffix.Length); break }
+            }
+            # Bridge headers are named w_music.<Class>.h.
+            if ($base -match '^w_music\.(?<c>.+)\.h$') { $base = $Matches['c'] }
+            if ($liveNames -contains $base) { continue }
+            # Only the artifacts the codegen owns may go; logs, .idl, .json stay.
+            if ($f.Name -notmatch '(\.xaml\.g\.hpp?|\.g\.cpp|\.g\.h|\.xaml|\.xbf|\.winmd)$') {
+                if ($f.Name -notmatch '^w_music\..+\.h$') { continue }
+            }
+            Remove-Item $f.FullName -Force
+            $swept += (Join-Path (Split-Path -Leaf $dir) $f.Name)
+        }
+    }
+    if ($swept.Count -gt 0) {
+        Write-Host "stale    : removed $($swept.Count) generated leftover(s): $($swept -join ', ')"
+    }
+    Write-Host "xaml     : $((Get-ChildItem $xamlDir -Filter '*.xbf').Count) xbf, $((Get-ChildItem $xamlDir -Filter '*.xaml.g.hpp').Count) impl headers ($pub published)"
 }
 else {
     Write-Host '  (steps 4-6 skipped: -NoGen)' -ForegroundColor Yellow
@@ -519,7 +556,7 @@ $tuDir = Join-Path $GenDir 'xamltu'
 $tuSources = @()
 $tuMap = [ordered]@{
     'App' = 'App.h'; 'MainWindow' = 'MainWindow.h'
-    'DiscoverPage' = 'Views\DiscoverPage.h'; 'RecommendPage' = 'Views\RecommendPage.h'
+    'RecommendPage' = 'Views\RecommendPage.h'
     'LibraryPage' = 'Views\LibraryPage.h'
     'NowPlayingPage' = 'Views\NowPlayingPage.h'; 'OnlinePage' = 'Views\OnlinePage.h'
 }
@@ -542,16 +579,18 @@ $appSources = @(
     'Models\TrackItem.cpp', 'Models\PlaylistItem.cpp', 'Models\LyricLineItem.cpp',
     'Models\OnlineTrackItem.cpp', 'Models\QualityChipItem.cpp',
     'Models\RecommendItem.cpp', 'Models\CategoryItem.cpp',
+    'Models\DownloadQueueItem.cpp',
     'ViewModels\PlayerViewModel.cpp', 'ViewModels\LibraryViewModel.cpp',
     'ViewModels\RecommendViewModel.cpp',
     'Services\AppPaths.cpp', 'Services\LibraryService.cpp',
     'Services\OnlineProviderService.cpp', 'Services\BuiltinProviders.cpp',
     'Services\DiscoverSettings.cpp', 'Services\RecommendService.cpp',
+    'Services\DownloadQueueService.cpp',
     'Services\Services.cpp', 'Services\TrayIcon.cpp',
     'Services\SingleInstance.cpp',
     'Controls\SpectrumView.cpp', 'Controls\StructureTimelineView.cpp', 'Audio\WasapiLoopback.cpp',
     'Audio\EqualizedSource.cpp',
-    'Views\DiscoverPage.cpp', 'Views\RecommendPage.cpp',
+    'Views\RecommendPage.cpp',
     'Views\LibraryPage.cpp',
     'Views\NowPlayingPage.cpp', 'Views\OnlinePage.cpp'
 )
@@ -580,12 +619,12 @@ Write-Host "gcpp     : $gcppSeen stand-ins ($gcppWritten written)"
 
 # --- XamlTypeInfo unit ------------------------------------------------------
 # XamlTypeInfo.g.cpp names every implementation class in its type table
-# (implementation::DiscoverPage, implementation::App, ...) but carries no
+# (implementation::LibraryPage, implementation::App, ...) but carries no
 # #include for them. MSBuild gets away with that because its build force-includes
 # the project headers; here it needs a unit that pulls them all in first.
 $typeInfoHeaders = @(
     'App.h', 'MainWindow.h',
-    'Views\DiscoverPage.h', 'Views\RecommendPage.h',
+    'Views\RecommendPage.h',
     'Views\LibraryPage.h',
     'Views\NowPlayingPage.h', 'Views\OnlinePage.h',
     'ViewModels\LibraryViewModel.h', 'ViewModels\PlayerViewModel.h',
@@ -593,6 +632,7 @@ $typeInfoHeaders = @(
     'Models\TrackItem.h', 'Models\PlaylistItem.h', 'Models\LyricLineItem.h',
     'Models\OnlineTrackItem.h', 'Models\QualityChipItem.h',
     'Models\RecommendItem.h', 'Models\CategoryItem.h',
+    'Models\DownloadQueueItem.h',
     'w_music\XamlMetaDataProvider.h'
 )
 $typeInfoText = [System.Text.StringBuilder]::new()
@@ -701,6 +741,11 @@ $edges = New-Object System.Text.StringBuilder
 [void]$edges.AppendLine('rule cxx')
 [void]$edges.AppendLine('  deps = msvc')
 [void]$edges.AppendLine('  command = cl.exe /nologo ' + $cppFlags + ' ' + $includes + ' /showIncludes /c $in /Fo$out')
+# C rule for vendored C sources (the SQLite amalgamation) -- the amalgamation is
+# C, not C++: cl rejects its implicit void* conversions under /std:c++20.
+[void]$edges.AppendLine('rule cc')
+[void]$edges.AppendLine('  deps = msvc')
+[void]$edges.AppendLine('  command = cl.exe /nologo /W3 /utf-8 /DSQLITE_OMIT_LOAD_EXTENSION=1' + $configFlags + ' /showIncludes /c $in /Fo$out')
 # Two link rules: the core tests are console programs with main(), the app is a
 # windows subsystem binary with wWinMain (supplied by App.xaml.g.hpp).
 [void]$edges.AppendLine('rule link')
@@ -737,6 +782,11 @@ $coreObjs = @()
 foreach ($src in (Get-ChildItem (Join-Path $CoreDir 'src') -Filter '*.cpp')) {
     $obj = ObjPath $src.FullName
     [void]$edges.AppendLine("build ${obj}: cxx $(NinjaPath $src.FullName)")
+    $coreObjs += $obj
+}
+foreach ($src in (Get-ChildItem (Join-Path $CoreDir 'src') -Filter '*.c')) {
+    $obj = ObjPath $src.FullName
+    [void]$edges.AppendLine("build ${obj}: cc $(NinjaPath $src.FullName)")
     $coreObjs += $obj
 }
 
@@ -849,8 +899,17 @@ END
 Step 'running ninja'
 # ninja's failure report is the interesting part of the output, so merge
 # everything into one log and echo it back.
+# Parallelism is capped: on many-core machines the Release-mode C++/WinRT units
+# together ask for more commit charge than the RAM + pagefile can give
+# (cl.exe dies with C1060 "compiler is out of heap space"). 22 cores x ~1.5 GB
+# per unit is past what this box can commit, so the default is 8; raise or lower
+# it with WMUSIC_NINJA_JOBS.
+$ninjaArgs = @('-C', $BuildDir)
+$jobs = if ($env:WMUSIC_NINJA_JOBS) { [int]$env:WMUSIC_NINJA_JOBS } else { 8 }
+$ninjaArgs += "-j$jobs"
+Write-Host "ninja jobs: $jobs"
 $ninjaLog = Join-Path $BuildDir 'ninja-out.txt'
-$ninjaExit = Invoke-Native { & $ninja -C $BuildDir } $ninjaLog
+$ninjaExit = Invoke-Native { & $ninja @ninjaArgs } $ninjaLog
 Get-Content $ninjaLog | ForEach-Object { Write-Host "  $_" }
 
 # The core test binaries are built by the same ninja run, so run them even when
@@ -926,7 +985,14 @@ if (-not $NoLink) {
     if (Test-Path $markupOutput) { [IO.Directory]::Delete($markupOutput, $true) }
     [IO.Directory]::CreateDirectory($markupOutput) | Out-Null
     $xbfDeployed = @{}
+    # Only the pages this build actually compiled may be deployed. The generated
+    # tree can still hold a header for a page that was deleted from the source
+    # (the sweep above removes it, but -NoGen skips that step) -- shipping its
+    # markup would put a dead XBF into the package.
+    $deployableNames = @($xamlNameOrder) + @('XamlBindingInfo', 'XamlTypeInfo')
     foreach ($header in (Get-ChildItem $genComponent -Recurse -Filter '*.xaml.g.h*')) {
+        $headerName = $header.Name -replace '\.xaml\.g\.h(pp)?$', ''
+        if ($deployableNames -notcontains $headerName) { continue }
         $uriMatches = [regex]::Matches((Get-Content $header.FullName -Raw), 'ms-appx:///(?<p>[^"]+?)\.xaml')
         foreach ($m in $uriMatches) {
             $rel = $m.Groups['p'].Value -replace '/', '\'

@@ -6,6 +6,7 @@
 #include "Services/AppPaths.h"
 #include "Services/LibraryService.h"
 #include "Services/RecommendService.h"
+#include "Services/DownloadQueueService.h"
 #include "Services/Services.h"
 #include "ViewModels/PlayerViewModel.h"
 
@@ -68,9 +69,8 @@ namespace winrt::w_music::implementation
 {
     LibraryViewModel::LibraryViewModel()
     {
-        m_discoverRecent = winrt::single_threaded_observable_vector<winrt::w_music::TrackItem>();
-        m_discoverTop = winrt::single_threaded_observable_vector<winrt::w_music::TrackItem>();
-        m_discoverShuffle = winrt::single_threaded_observable_vector<winrt::w_music::TrackItem>();
+        m_recentTracks = winrt::single_threaded_observable_vector<winrt::w_music::TrackItem>();
+        m_topTracks = winrt::single_threaded_observable_vector<winrt::w_music::TrackItem>();
         m_playlistTracks = winrt::single_threaded_observable_vector<winrt::w_music::TrackItem>();
 
         auto& library = wm::app::Library();
@@ -122,12 +122,14 @@ namespace winrt::w_music::implementation
         });
     }
 
-    void LibraryViewModel::RefreshDiscover()
+    void LibraryViewModel::RefreshViews()
     {
         auto& library = wm::app::Library();
-        Fill(m_discoverRecent, library.RecentlyAdded(12));
-        Fill(m_discoverTop, library.TopPlayed(12));
-        Fill(m_discoverShuffle, library.ShufflePick(12));
+        // 「最近添加」「常听」是同一批曲库的两种排法，所以给全量而不是固定
+        // 12 首：切视图看到的就是整个曲库换个顺序，不是另两小撮。
+        const auto total = static_cast<std::size_t>(library.Tracks().Size());
+        Fill(m_recentTracks, library.RecentlyAdded(total));
+        Fill(m_topTracks, library.TopPlayed(total));
 
         m_trackCount = static_cast<int32_t>(library.Tracks().Size());
         RaisePropertyChanged(L"TrackCount");
@@ -144,9 +146,12 @@ namespace winrt::w_music::implementation
         RaisePropertyChanged(L"Tracks");
         RaisePropertyChanged(L"Playlists");
 
-        RefreshDiscover();
+        RefreshViews();
         // 曲库规模就位：推荐缓存按它做指纹，推荐流的离线种子此刻才可用。
         NotifyRecommendLibrarySize();
+
+        // 曲库就绪后恢复下载队列：未完成项续跑，已入库的完成项被跳过。
+        wm::app::DownloadQueue().RestoreAndResume();
 
         if (library.FolderCount() == 0)
         {
@@ -166,7 +171,7 @@ namespace winrt::w_music::implementation
         {
             auto lifetime = get_strong();
             scanned = co_await library.RescanAsync([this, lifetime](int count) {
-                RefreshDiscover();
+                RefreshViews();
                 SetStatus(hstring{ L"已扫描 " + std::to_wstring(count) + L" 首，继续导入…" });
             });
         }
@@ -204,7 +209,7 @@ namespace winrt::w_music::implementation
         co_await wm::app::ResumeOnUi();
         if (error.empty())
         {
-            RefreshDiscover();
+            RefreshViews();
             SetStatus(hstring{ L"曲库共 " + std::to_wstring(static_cast<int>(m_tracks.Size())) + L" 首，本次处理 " + std::to_wstring(scanned) + L" 个文件" + note });
         }
         else
@@ -284,7 +289,7 @@ namespace winrt::w_music::implementation
         }
         else if (error.empty())
         {
-            RefreshDiscover();
+            RefreshViews();
             SetStatus(hstring{ L"新增 " + std::to_wstring(scanned) + L" 首歌曲，曲库共 " + std::to_wstring(m_trackCount) + L" 首" + note });
         }
         else
@@ -314,7 +319,7 @@ namespace winrt::w_music::implementation
         {
             auto lifetime = get_strong();
             scanned = co_await wm::app::Library().RescanAsync([this, lifetime](int count) {
-                RefreshDiscover();
+                RefreshViews();
                 SetStatus(hstring{ L"已扫描 " + std::to_wstring(count) + L" 首，继续导入…" });
             });
         }
@@ -352,7 +357,7 @@ namespace winrt::w_music::implementation
         co_await wm::app::ResumeOnUi();
         if (error.empty())
         {
-            RefreshDiscover();
+            RefreshViews();
             SetStatus(hstring{ L"扫描完成，处理 " + std::to_wstring(scanned) + L" 个文件，曲库共 " + std::to_wstring(m_trackCount) + L" 首" + note });
         }
         else
@@ -426,5 +431,31 @@ namespace winrt::w_music::implementation
         auto player = wm::app::Player();
         player.SetQueue(m_tracks, 0);
         player.PlayTrack(m_tracks.GetAt(0));
+    }
+
+    void LibraryViewModel::PlayRandom(int32_t count)
+    {
+        if (count <= 0)
+        {
+            return;
+        }
+
+        auto picked = wm::app::Library().ShufflePick(static_cast<std::size_t>(count));
+        if (picked.empty())
+        {
+            SetStatus(hstring{ L"曲库还是空的，先点「添加音乐文件夹」导入一些歌。" });
+            return;
+        }
+
+        auto queue = winrt::single_threaded_vector<winrt::w_music::TrackItem>();
+        for (auto const& item : picked)
+        {
+            queue.Append(item);
+        }
+
+        auto player = wm::app::Player();
+        player.SetQueue(queue, 0);
+        player.PlayTrack(queue.GetAt(0));
+        SetStatus(hstring{ L"随机放一批：已排 " + std::to_wstring(static_cast<int>(queue.Size())) + L" 首" });
     }
 }

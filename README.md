@@ -21,7 +21,7 @@ core/                     平台无关核心层（可用 g++ 直接编译并单�
                           OnlineSources（QqSource / QqLoginFlow）, ProviderEngine, ProviderAdapter
   src/  tests/            344 项断言（3 个测试程序），见下方"核心层测试"
 src/w-music/              WinUI 3 应用
-  App.* / MainWindow.*    应用入口 + 导航（发现 / 个性推荐 / 在线发现 / 我的音乐 / 正在播放）+ 底部播放条 + 系统托盘
+  App.* / MainWindow.*    应用入口 + 导航（我的音乐 / 推荐 / 在线 / 正在播放）+ 底部播放条 + 系统托盘
   Models.*  Models/       TrackItem / PlaylistItem / LyricLineItem / OnlineTrackItem / QualityChipItem /
                           RecommendItem / CategoryItem（XAML 可绑定）
   ViewModels.*  ViewModels/  PlayerViewModel / LibraryViewModel / RecommendViewModel
@@ -32,7 +32,7 @@ src/w-music/              WinUI 3 应用
   Audio/WasapiLoopback.*  WASAPI loopback 采集线程
   Controls/SpectrumView.* 直接操作 Rectangle 的频谱绘制（不走绑定，省开销）
   Controls/StructureTimelineView.* 全曲响度曲线 + 段落色块的 Canvas 绘制（同上，不走绑定）
-  Views/                  DiscoverPage / RecommendPage / OnlinePage / LibraryPage / NowPlayingPage
+  Views/                  LibraryPage / RecommendPage / OnlinePage / NowPlayingPage
 adapters/                 适配器模板与文档（真实适配器放外部目录，见下）
 tools/gen_assets.py       生成 MSIX 占位图标（历史保留）
 tools/gen_icon.ps1        生成 Assets\app.ico（窗口/托盘/任务栏图标）
@@ -113,11 +113,15 @@ just workshop-deploy    # 版本号 +1 → Release 构建 → 部署到 C:\works
   所以 **0.1.21 → 0.1.22 的这一次更新要手动退出一次旧实例**，之后所有版本间的交接全自动；
   全程不杀进程、不会双实例并行抢音频。交接过程在 `diag.log` 里有 `handoff ->` 系列痕迹。
 
-首次启动 → 发现页点 **添加音乐文件夹** → 选你的音乐目录 → 递归扫描并读取 `MusicProperties` 元数据建库。
+首次启动 → 「**我的音乐**」页点 **添加音乐文件夹** → 选你的音乐目录 → 递归扫描并读取 `MusicProperties` 元数据建库。
+
+> 界面结构（每页放什么、有哪些按键、有哪些提示）见 [docs/ui-architecture.md](docs/ui-architecture.md)。
+> 侧栏只有三页：**我的音乐 / 推荐 / 在线**（页脚另有「正在播放」）——本机曲库只出现一次，
+> 「推荐」一词在界面上只指推荐页那件事（播放模式里的「推荐流」已改名为「智能连播」）。
 
 ## 已实现的功能
 
-### 1. 曲库 / 发现页
+### 1. 我的音乐页（曲库）
 - 「**添加音乐文件夹**」走 shell 的 `IFileOpenDialog`（`FOS_PICKFOLDERS`）拿**绝对路径**：系统 COM 类，
   非打包进程也能解析。不用 `Windows.Storage.Pickers.FolderPicker` + `FutureAccessList`——那两个绑在
   **包身份**上，本应用是非打包的，调用即 `0x80040154 没有注册类`。
@@ -142,11 +146,20 @@ just workshop-deploy    # 版本号 +1 → Release 构建 → 部署到 C:\works
   侧栏歌单却一直空白，状态条还报"导入失败：没有注册类"。改用 `insert_or_assign`（只赋值，不默认构造）；
   扫描入库那条路一直用 `emplace`，所以它从没坏过——这正是"歌过一会儿又自己冒出来"的原因。
   `diag.log` 的 `bound lists tracks=… playlists=…` 行用来看两条列表有没有真被填上（正常应为 tracks=<曲库数> playlists=2+N）。
-- 发现页提供 **每日推荐**（随机）、**最近添加**、**常听**，以及本地曲库搜索（标题/艺术家/专辑）。
+- 我的音乐页提供三种排法（**全部 / 最近添加 / 常听**，chip 单选，默认「全部」），
+  以及本机曲库搜索（标题/艺术家/专辑）、**随机放一批**（从曲库里随机挑 20 首连播）、
+  歌单侧栏（新建/删除/选中后播放）。视图 chip 与搜索框在同一行，计数沉在页脚。
+  改版前的「发现音乐」页与本页展示的是同一份本机曲库，已删除并折进本页的三种排法。
+- **同屏不出现同一个名字两次**：左栏顶部原来有个「全部音乐」按钮，和右边标题撞了，
+  已改成栏目标题「歌单」；「全部音乐」只在右边留一枚返回胶囊（选中歌单时才出现，
+  和三枚排法 chip 占同一个位置，版面不跳）。
+- **播放键放的就是屏幕上这一批**：文案随当前范围翻（播放全部音乐 / 播放最近添加 / 播放常听 /
+  播放歌单 / 播放这 N 首），实际播放的是搜索过滤后剩下的这批——和点行首时的队列一致。
+  没有选中自建歌单时「删除歌单」是灰的，鼠标停上去说明原因。
 
-### 2. 在线发现（独立 tab）
-- 导航栏单独一个「**在线发现**」标签：选源 → 关键词搜索 → 行内按钮**试听 / 下载**，
-  支持多选批量下载；下载完成自动导入本地曲库（「我的音乐」直接可见），歌词条件允许时顺带存 `.lrc`。
+### 2. 在线页（独立 tab）
+- 导航栏单独一个「**在线**」标签：选源 → 关键词搜索 → 行内按钮**试听 / 下载**，
+  支持多选批量下载；三个下载入口统一走并发队列（可取消/重试/断点续传），下载完成自动导入本地曲库（「我的音乐」直接可见），歌词条件允许时顺带存 `.lrc`。
 - **内置源：QQ 音乐**（官方 Web 接口直连，`core/src/OnlineSources.cpp` 的 `QqSource`）。
   关键词搜索 → 行内**试听 / 下载**（登录后按账号权限取 vkey 直链，未登录仅免费音质）→ 下载完成自动导入曲库 → **歌词**随播放自动加载（QQ 歌词接口 `nobase64=1` 纯文本 LRC）。
   - **扫码登录**：QQ 区「扫码登录」按钮 → 弹出二维码对话框 → 轮询扫码/确认状态 → 成功后把会话 cookie 与 uin 持久化到 `settings.json`，重启自动恢复；登录后试听/下载继承当前账号的会员权益。点「退出登录」可随时清除。
@@ -169,7 +182,7 @@ just workshop-deploy    # 版本号 +1 → Release 构建 → 部署到 C:\works
 - 歌单：`新建 / 删除 / 重命名 / 加入曲目`，内置「我喜欢的音乐」「最近播放」（不可删除）。
 - 喜爱：曲目行心形按钮、播放条、正在播放页均可切换，自动同步到内置喜爱歌单。
 - 播放队列：`顺序播放 / 列表循环 / 随机播放 / 单曲循环`，随机模式保证一轮内不重复。
-  五种模式（含默认的推荐流）在底部播放条右侧、主题按钮旁**常驻成一行胶囊**，白底那枚即当前模式，
+  五种模式（含默认的「智能连播」）在底部播放条右侧、主题按钮旁**常驻成一行胶囊**，白底那枚即当前模式，
   点哪枚直接切到哪枚；中间那枚图标按钮保留「按顺序循环切换」的老用法，两处共用同一个 `Player.Mode`
   （正在播放页的模式按钮也在同一条 `PropertyChanged("Mode")` 链上同步）。
 - 点任意曲目即以**当前列表**为队列播放（下一曲有上下文）。
@@ -187,7 +200,7 @@ just workshop-deploy    # 版本号 +1 → Release 构建 → 部署到 C:\works
   「窗口第 5 秒」读成「全曲第 5 秒」，所以 `analysis_scope != full_track` 时一律清空标记（宁可没有，不摆错的）。
   落在两段之间的缝隙里也不硬塞一个相近段落。
 
-### 5. 个性推荐（本地 MIR 引擎）
+### 5. 推荐页（本地 MIR 引擎）
 - 引擎是独立仓库 **[music-recommend](https://github.com/PT123123/music-recommend)**
   （`git@github.com:PT123123/music-recommend.git`）：对本地 MP3/WAV 做 MIR 特征提取
   （MFCC / 色度 / 节奏 / 和声 / 人声 / 结构）→ SQLite + FAISS → 歌曲相似 / 固定曲风 / 带时间衰减的动态 Feed，
@@ -195,8 +208,8 @@ just workshop-deploy    # 版本号 +1 → Release 构建 → 部署到 C:\works
 - w-music 通过 `Services/RecommendService` 以**子进程**方式拉起引擎的 FastAPI 服务
   （`<引擎目录>\.venv\Scripts\python.exe scripts\run_server.py --port 26128`，仅监听 127.0.0.1），
   并挂到 kill-on-close 的 Job Object 上——w-music 退出引擎随之退出，端口上已有健康引擎时直接复用。
-- 「**个性推荐**」页提供四类入口，全部走引擎同一套「库内分位」打分路径：
-  - **动态 Feed**（**为你推荐** / **换一批**）：带时间衰减的口味画像；
+- 「**推荐**」页提供四类入口，全部走引擎同一套「库内分位」打分路径：
+  - **重新生成 / 换一批**：带时间衰减的口味画像；
   - **曲风分类**：引擎 `categories.yaml` 的 **22 条预设**（高能量 / 低刺激 / 强节奏 / 明亮音色 / 极致高音女声 /
     低沉人声 / 纯音乐 / 慢速抒情 / 说唱感…），chips 自动换行；
   - **本曲库里自动发现的类别**（`auto-*`）：引擎在分位空间上做 KMeans，k 由轮廓系数在 [4,12] 中选，
@@ -204,23 +217,29 @@ just workshop-deploy    # 版本号 +1 → Release 构建 → 部署到 C:\works
     「分析曲库」完成后自动重取（曲库换了类别跟着重标定）；
   - **按描述找**：一句中文（如「安静又明亮的纯音乐」「不要快节奏」）交给引擎的 142 词词表做最长匹配，
     否定会翻转目标分位。
-  另有 **与我正在听的相似**（以当前播放曲目为种子）、**分析曲库**（把「发现音乐」里添加的文件夹交给引擎
+  另有 **像现在这首**（以当前播放曲目为种子）、**分析曲库**（把「我的音乐」里添加的文件夹交给引擎
   增量分析：新增 43s/首、重扫跳过不变文件）。
-- **推荐流（flow）是默认播放模式**：下一首不再实时问引擎，而是从**预取缓冲**同步出队——切歌零等待。
+  页头一句话说的是「从你本机的歌里，下一首想听什么？」，机制说明也写成人话
+  （「相似度是听音频算出来的（全部在本机跑），不看任何平台的标签。」），界面上不留 `Feed` 这类内部词。
+- **「推荐引擎」折叠卡片**：引擎状态、引擎目录、打开目录、重启引擎、启动预热开关都收在这一张卡里，
+  标题随状态翻转（运行中 / 启动中 / 正在分析曲库 / 未运行），并写明目录是从哪来的
+  （环境变量 `WMUSIC_RECOMMEND_DIR` / 界面里保存的 / 默认位置）和缓存、设置文件的实际路径。
+  改版前这些只能手改 `settings.json`，配错了界面上看不出问题。
+- **智能连播（原「推荐流」）是默认播放模式**：下一首不再实时问引擎，而是从**预取缓冲**同步出队——切歌零等待。
   缓冲由后台协程维护：磁盘缓存里的上一份 feed 先行垫底（离线种子，引擎冷启动的几秒到几分钟里
   「下一曲」也有货），引擎就绪后走 `POST /v1/feed/next` 按口味画像增量补货（低于 4 首补、上限 6 首，
   请求带缓冲内曲目做排除；本地再避开最近 30 首播过的与本会话跳过/差评过的）。流按**时间窗**组织
   （深夜/清晨/上午/午间/下午/傍晚/夜晚）：跨窗自动整流重算，在途的旧窗口答案作废，旧余量撑到新流
-  就绪（绝不空窗）。全程**不弹任何选择框**；缓冲空时降级为顺序队列推进并诚实标注「推荐流还没就绪」，
-  绝不阻塞。播放的曲子追加进队列，所以上一曲/下一曲在推荐流里也能自然回退/前进。
-- **正在播放页新增「接下来」卡片**：推荐流模式显示预取缓冲的前 3 行预告（点谁播谁、它前面的预告一并
+  就绪（绝不空窗）。全程**不弹任何选择框**；缓冲空时降级为顺序队列推进并诚实标注「智能连播还没就绪」，
+  绝不阻塞。播放的曲子追加进队列，所以上一曲/下一曲在智能连播里也能自然回退/前进。
+- **正在播放页新增「接下来」卡片**：智能连播模式显示预取缓冲的前 3 行预告（点谁播谁、它前面的预告一并
   出队；「换一个」跳过当前预告并后台补新），底行诚实说明状态（已预载几首 / 引擎预热中先用顺序顶上）。
   顺序类模式显示队列的非破坏性预览（`PlayQueue::PeekNext`，标「顺序」）；随机模式明确「不预告下一首」。
 - **点赞/差评走手势，不打断播放**（正在播放页封面区）：左滑 = 差评（回传引擎 + **从当前播放队列移除**
-  + 立即流向推荐流下一首，同曲预告一并清出缓冲），右滑 = 点赞（回传引擎加权口味画像），长按封面 = 差评；
+  + 立即流向智能连播下一首，同曲预告一并清出缓冲），右滑 = 点赞（回传引擎加权口味画像），长按封面 = 差评；
   动作只给一行 2.6 秒的轻提示。曲库曲没有引擎的内容 hash，feedback 按文件路径发送，由引擎做只读解析
   （`/v1/feed/feedback` 接受可选 `file_path`，未分析过的文件 404、静默跳过）。
-- **主动探索留在个性推荐页**：聚类 chips（预设 + 自动发现）点进去就是一份可播放列表；「与我正在听的
+- **主动探索留在推荐页**：聚类 chips（预设 + 自动发现）点进去就是一份可播放列表；「与我正在听的
   相似」= "更多 like this"。推荐行的播放顺序由队列接管（修掉了推荐列表放完一首就停的 bug——`rec:`
   行不在曲库索引里，Next/MediaEnded 现在从旁路表解析）。
 - 每行推荐带**匹配度**（引擎归一化分数）与**推荐理由**（真实计算的分组相似度）；文件自带 tag 时另起一行
@@ -281,15 +300,15 @@ just workshop-deploy    # 版本号 +1 → Release 构建 → 部署到 C:\works
   于是 `RecommendService::ParseTimeline` 取「曲线最后一格的右边界 / 最后一个段落末尾 / `duration_seconds`」三者最大值。
   引擎侧有对应的机器门：`tests/test_analysis_v2.py` 断言曲线覆盖范围与段落末尾都必须落在 `duration_seconds` 内，
   并把时长故意谎报成 28 秒做过反向对照（确凿失败在 `assert (29.75 + 0.25) <= (28.0 + 1e-06)`）。
-- 不会为了一张曲线冷启动 Python：只有引擎已就绪、或上次打开过「个性推荐」页（`Settings().RecommendPrewarm()`）
-  才发这个请求，否则卡片直接说明「结构分析要用本地推荐引擎；用过「个性推荐」页后这里会自动出曲线」。
+- 不会为了一张曲线冷启动 Python：只有引擎已就绪、或上次打开过「推荐」页（`Settings().RecommendPrewarm()`）
+  才发这个请求，否则卡片直接说明「结构分析要用本地推荐引擎；用过「推荐」页后这里会自动出曲线」。
   整个回传走 `fire_and_forget` + try/catch：一次 `stowed exception` 就足以让整个播放器没命，而一条曲线不值这个价。
 - 迟到的答案会被丢弃（回调里比对载荷的 `filePath` 与当前曲目），在途请求未回来时不重复发起；
   内存里最多留 40 首分析（`TrackTimeline` 一份里同时装曲线、段落、事件和标量行），「分析曲库」之后整份作废重取
   （`InvalidateCache()` 先清它，否则画的是旧算法的分段）。命中条件是 `ok || analysis.ok`：
   旧版行虽然没有曲线，标量行照样值得缓存住，否则每次进这一页都多发两次 HTTP。
 - **旧曲库不会假装有新数据**：改造之前入库的行没有全曲曲线，时间轴会明写「这首歌还是旧版分析，没有全曲响度曲线；
-  在「个性推荐」页重新分析曲库后有」，「本曲分析」卡片里的数字则全部带「（最响的 … 窗口）」前缀 +
+  在「推荐」页重新分析曲库后有」，「本曲分析」卡片里的数字则全部带「（最响的 … 窗口）」前缀 +
   一句「重新分析曲库后段落与响度曲线才覆盖全曲」。实测本机这 93 首库 `analysis_version` / `dynamics_json` 全为 NULL
   （最后一次分析 2026-09-25，`max(analyzed_at)`），所以在重新分析之前**画不出全曲形状**——这是事实，不是渲染失败。
 - **窗口里的段落一律不画到全曲轴上**：旧行的 `segments` 其实存在，但那是最响的 45 秒窗口内的相对偏移
@@ -350,10 +369,34 @@ python tools\crash_symbols.py +bd3ec    # 已知偏移时直接解
 是 `static` 单例，活得比任何页面久，而 `{ this, &Page::OnX }` 形式的委托存的是**裸实现指针**，
 不会给页面加引用计数。`Frame.Navigate` 默认不缓存页面，离开「正在播放」就把实现对象释放了，
 下一次 `RaisePropertyChanged`（进度定时器每个 tick 都发）直接打进野指针——
-0xC0000005 at `NowPlayingPage::UpdateTransport`（在发现页点「每日推荐」触发，就是因为它在放歌）。
+0xC0000005 at `NowPlayingPage::UpdateTransport`（在曲库里点歌触发，就是因为它在放歌）。
 规则：**控件自己的事件**（`Click` / `ItemClick` / `PointerPressed`）在构造函数订阅没问题，
 它们和控件同生共死；**订阅单例的一律挪到 `Loaded` 拿 token、`Unloaded` 用 token 退订**
 （`RecommendPage` 一直是这么写的，`NowPlayingPage` 以前漏了）。
+
+**输入法注册失败不该带走整个进程**（2026-11-01 界面改版后查出来的）：改版后进程偶发退出，
+退出码 `0xC0000409`，WER 记的是 `Application Error 1000`、异常代码 `0xC000027B`
+（`STATUS_STOWED_EXCEPTION`）、故障模块 `Microsoft.UI.Xaml.dll`。
+不是自己的 bug：微信输入法（WeType TSF）想注册自己的 `IUIManagerEventSink`，
+IID `{CD91D690-A7E8-4265-9B38-8BB3BBABA7DE}`，在 TSF 里找不到代理 →
+`REGDB_E_PROXYNOTREG`（`0x80040155`）→ XAML 把它 stow 住 → 之后 XAML fail-fast，进程就没了。
+`diag.log` 里能看到三行连着出现：`unhandled exception hr=0x80040155`、
+紧跟一个 `fault=0000000000000000` 的 `EH1`（XAML 自己的异常传递帧，不是访存错），
+最后一行 `unhandled exception hr=0x80040155`。
+
+触发条件是**启动页上有文本输入框**：改版前 `LibraryPage` 一个输入框都没有（搜索框在
+「发现音乐」页，那页不是启动页），改版后搜索框（`AutoSuggestBox`）跟着歌单一起搬到了
+「我的音乐」——而「我的音乐」正是启动页（`MainWindow.cpp` 里 `NavigateTo(L"library")`），
+输入法一上来就挂上去，于是每次启动都可能中招。**修法**在 `App.cpp` 的 `UnhandledException`：
+只对 `0x80040155` 这一个 HRESULT 置 `e.Handled(true)`，其余异常照旧终止进程，
+真的 bug 还能留下崩溃报告。改完之后连续 5 次启动全部活着，`Application Error` 记录 +0。
+
+`tools\crash-rate.ps1` 是配套的复现夹具：按次起进程、等窗口、等它稳定，记录这一轮
+`diag.log` 新增的行、进程是活着还是自己死了、以及新增了几条 WER 记录。
+`powershell -File tools\crash-rate.ps1 -Exe <exe> -Runs 5 -SettleSeconds 45`。
+**注意**：应用点关闭是「收进托盘」而不是退出，所以夹具收尾只能强杀，
+强杀本身会产生一条 `0xC000027B` 的 WER 记录——那是夹具的噪声，不是应用崩了；
+判据看的是进程有没有在稳定期里自己死掉。
 
 ## 核心层测试
 
@@ -362,11 +405,11 @@ python tools\crash_symbols.py +bd3ec    # 已知偏移时直接解
 也可以单独用 g++（Linux/WSL 下同样通过）：
 
 ```bash
-g++ -std=c++17 -I core/include core/src/*.cpp core/tests/test_core.cpp -o test_core && ./test_core
+g++ -std=c++17 -I core/include core/src/*.cpp core/src/sqlite3.c core/tests/test_core.cpp -o test_core && ./test_core
 # 94 passed, 0 failed
-g++ -std=c++17 -I core/include core/src/*.cpp core/tests/test_provider.cpp -o test_provider && ./test_provider
+g++ -std=c++17 -I core/include core/src/*.cpp core/src/sqlite3.c core/tests/test_provider.cpp -o test_provider && ./test_provider
 # provider: 104 checks, 0 failed
-g++ -std=c++17 -I core/include core/src/*.cpp core/tests/test_online_sources.cpp -o test_online && ./test_online
+g++ -std=c++17 -I core/include core/src/*.cpp core/src/sqlite3.c core/tests/test_online_sources.cpp -o test_online && ./test_online
 # online sources: 146 checks, 0 failed
 ```
 
@@ -380,10 +423,26 @@ QQ 音乐（`QqSource::Lyric` 歌词解析、`QqLoginFlow::Hash33`、二维码�
 ## 已知限制 / 下一步
 
 - 封面：目前是统一占位图标，未读取内嵌封面（可用 `StorageFile.GetThumbnailAsync(MusicView)` 填 `TrackItem.Cover`）。
-- 下载：已接通（`OnlineProviderService::DownloadAsync`：解析地址 → 下载到 `%LOCALAPPDATA%\w-music\Downloads`
-  → 自动导入曲库；适配器有 lyric step 时会顺带存同名 `.lrc`）。尚未做断点续传与并发队列；
-  在线结果列表也还没有封面图。
+- 下载：三个入口（自定义源批量、QQ 单曲、无损站单曲）统一走 `DownloadQueueService` 并发队列
+  （上限 3，在线页底部面板显示每首进度/结果）：支持取消单项或整个队列、失败重试、
+  文件级断点续传（写 `<目标>.part` + HTTP Range，服务器不支持时自动从头），队列持久化在
+  `%LOCALAPPDATA%\w-music\downloads.json`，重启后未完成项自动续跑、已入库的完成项被跳过；
+  适配器有 lyric step 时仍顺带存同名 `.lrc`。在线结果列表还没有封面图。
 - 导入/扫描的收尾步骤（刷新歌单计数、落盘）单独记在 `diag.log` 的 `scan tail <步骤> hr=…` 行里：
   它们失败不会再把已经入库的歌报成"导入失败"，状态条会改说"（收尾步骤出错：…）"。
-- 数据规模到几万首时，JSON 全量读写会变慢，可替换成 SQLite（`LibraryStore` 已隔离在 core 层）。
+- 曲库已迁移到 SQLite（`%LOCALAPPDATA%\w-music\library.db`，增量写穿，不再整文件重写）：
+  首次启动把旧 `library.json` 一次性迁入并改名为 `library.json.migrated.bak` 留作回退；
+  数据库损坏时自动改存 `.corrupt.bak` 并从 JSON 副本恢复。`LibraryStore` 仍在 core 层。
 - 歌词没有桌面歌词（悬浮窗），可用 `AppWindow` 的 `Presenter` 做 Always-On-Top 小窗。
+- 界面改版（2026-11-01，见 [docs/ui-architecture.md](docs/ui-architecture.md)）留下的待办：
+  - 「我的音乐」页目前一次列全量曲库，没有分页/虚拟化增量加载的优化；
+  - 在线页的三个源（QQ 音乐 / 无损音乐 / 自定义源）共用一套结果行样式，
+    音质 chip 与下载按钮在窄窗口下仍会挤；
+  - 推荐页的「推荐引擎」卡片默认收起（状态仍写在卡片标题上），没有做成常驻状态条。
+- 删掉一个页面后，`build\gen` 里会留下它旧的生成物（`.xbf` / `.xaml.g.h*` / `.g.h`），
+  以前会被一起打进包里。`tools/dev-build.ps1` 现在会在 XAML 阶段之后扫一遍：
+  名字不在当前页清单/类清单里的生成物直接删掉，部署清单也会跳过不认识的页，
+  所以本版的部署清单是 6 个 XBF（App / MainWindow + 4 个页）。
+- **构建并行度默认封 8**（`WMUSIC_NINJA_JOBS` 可覆盖）。这台机器 22 核，ninja 按核数跑满时
+  Release 模式的 C++/WinRT 单元要提交的内存超过「内存 + 页面文件」能给的上，
+  `cl.exe` 会报 `C1060: compiler is out of heap space`——是并行度的事，不是代码的事。

@@ -37,7 +37,7 @@ $vsPath = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.
 $vcDir = Get-ChildItem (Join-Path $vsPath 'VC\Tools\MSVC') -Directory | Sort-Object { [version]$_.Name } -Descending | Select-Object -First 1
 
 $outDir = Join-Path $GenDir 'xaml-probe'
-$pages = @('DiscoverPage', 'LibraryPage', 'NowPlayingPage', 'OnlinePage')
+$pages = @('LibraryPage', 'NowPlayingPage', 'OnlinePage')
 $pageXaml = @($pages | ForEach-Object { (Resolve-Path (Join-Path $SrcDir "Views\$_.xaml")).Path })
 $pageXaml += (Resolve-Path (Join-Path $SrcDir 'MainWindow.xaml')).Path
 $appXaml = @( (Resolve-Path (Join-Path $SrcDir 'App.xaml')).Path )

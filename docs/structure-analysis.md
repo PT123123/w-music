@@ -119,7 +119,7 @@ not_installed）。
 
 单曲分析耗时通常几秒到十几秒（解码 + 特征提取占绝大部分）。
 
-## 整库逐首分析（「个性推荐」页「分析曲库」）
+## 整库逐首分析（「推荐」页「分析曲库」）
 
 `AnalyzeLibraryAsync(trackPaths, folders, progress)`：
 
@@ -128,12 +128,12 @@ not_installed）。
    「第 i / N 首《歌名》—— 引擎里已有最新分析，跳过」/
    「第 i / N 首《歌名》—— 正在分析：解码音频 → 提取特征（响度曲线、节奏、
    调性、和声、人声、配器）→ 结构分段」。
-   **分批推进**：每 8 首为一批，批间歇 2 秒并把阶段放回 Ready，期间推荐流
+   **分批推进**：每 8 首为一批，批间歇 2 秒并把阶段放回 Ready，期间智能连播
    补货、结构卡片取曲线可以插进来用引擎——整库分析不再一口气占满引擎
    （`AnalyzeBatchSize` / `AnalyzeBatchPause`）。
 2. 有新增时，结尾对每个库文件夹跑一次增量 `POST /v1/library/scan`：
    此刻所有文件都已分析过，这一步只核对签名不重新解码，作用是重建推荐侧的
-   **embedding + FAISS**（结构卡片不依赖它，个性推荐页要用）。
+   **embedding + FAISS**（结构卡片不依赖它，推荐页要用）。
 3. 返回一行摘要（新增 / 跳过 / 失败计数 + 失败明细）。
 
 进度回调从后台线程调用，UI 侧用 `DispatcherQueue.TryEnqueue` 转回 UI 线程。
@@ -151,7 +151,7 @@ not_installed）。
   「进程已退出，详见引擎 logs\errors.log（也可能是端口被占用）」。
 - **预热时机**（都是纯后台，UI 不等）：
   1. 主窗口出来后：设置项 `RecommendPrewarm` 开着就预热；
-  2. 推荐流兜底：没用过个性推荐却听推荐流的人，`PlayerViewModel` 会 kick 一次；
+  2. 智能连播兜底：没用过推荐页却听智能连播的人，`PlayerViewModel` 会 kick 一次；
   3. **结构卡片一出现**（`SyncTimeline`）：当前在播本地文件且引擎未就绪就 kick
      一次（`m_prewarmKicked` 防重入，`PrewarmAsync` 幂等）。
      用户点「生成分析」时引擎多半已经在跑或正在启动。

@@ -330,10 +330,10 @@ namespace wm::app
             m_dispatcher = Microsoft::UI::Dispatching::DispatcherQueue::GetForCurrentThread();
         }
         EnsureDataDirectory();
-        const std::string file = LibraryFilePath().string();
         std::string error;
-        const bool loaded = m_store.Load(file, &error);
-        Diag("library load file=" + Utf8(LibraryFilePath().wstring()) + " ok=" + (loaded ? "1" : "0") +
+        const bool loaded = m_store.Load(LibraryDbPath().string(), LibraryFilePath().string(), &error);
+        Diag("library load db=" + Utf8(LibraryDbPath().wstring()) +
+             " json=" + Utf8(LibraryFilePath().wstring()) + " ok=" + (loaded ? "1" : "0") +
              " error=" + error);
         m_store.EnsureBuiltin(wm::core::PlaylistKind::Favorites, "我喜欢的音乐");
         m_store.EnsureBuiltin(wm::core::PlaylistKind::Recent, "最近播放");
@@ -349,7 +349,7 @@ namespace wm::app
     {
         EnsureDataDirectory();
         std::string error;
-        m_store.Save(LibraryFilePath().string(), &error);
+        m_store.Save(&error);
     }
 
     winrt::w_music::TrackItem LibraryService::EnsureTrackItem(wm::core::TrackRecord const& record)

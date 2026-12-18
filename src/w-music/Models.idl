@@ -75,6 +75,30 @@
         String Label { get; set; };
     }
 
+    /// One row of the download queue panel: a batch / QQ / lossless download
+    /// job with live progress, so it can be cancelled or retried and survives
+    /// an app restart (state is persisted to downloads.json).
+    runtimeclass DownloadQueueItem : Microsoft.UI.Xaml.Data.INotifyPropertyChanged
+    {
+        DownloadQueueItem();
+
+        String Id { get; set; };
+        String Title { get; set; };
+        /// Source label and/or artist, e.g. "QQ音乐 · 周杰伦".
+        String Subtitle { get; set; };
+        /// "排队中" / "下载中 45%" / "已完成" / "失败：…".
+        String StateText { get; set; };
+        /// 0..100, drives the row progress bar.
+        Double ProgressPercent { get; set; };
+        Boolean IsDownloading { get; set; };
+        Boolean IsFailed { get; set; };
+        Boolean IsCompleted { get; set; };
+        /// Visibility helpers so XAML binds without converters.
+        Microsoft.UI.Xaml.Visibility ProgressVisibility { get; };
+        Microsoft.UI.Xaml.Visibility RetryVisibility { get; };
+        Microsoft.UI.Xaml.Visibility DoneVisibility { get; };
+    }
+
     /// One timed lyric line.
     runtimeclass LyricLineItem : Microsoft.UI.Xaml.Data.INotifyPropertyChanged
     {

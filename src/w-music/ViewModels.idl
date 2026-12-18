@@ -6,7 +6,7 @@
         LoopAll = 1,
         Shuffle = 2,
         RepeatOne = 3,
-        /// 推荐流（flow，默认）：下一首从预取缓冲出队（缓冲由本地引擎在
+        /// 智能连播（flow，默认）：下一首从预取缓冲出队（缓冲由本地引擎在
         /// 后台按口味画像补货 + 磁盘缓存垫底），按时间窗整流刷新；缓冲
         /// 空时降级为顺序队列并诚实标注。传统的按文件顺序切歌由
         /// Sequential / LoopAll / Shuffle / RepeatOne 保留。
@@ -84,16 +84,17 @@
         void AdjustLyricOffset(Int64 deltaMs);
     }
 
-    /// Library, playlists and the Discover page.
+    /// 曲库、歌单和「我的音乐」页的三个视图（全部 / 最近添加 / 常听）。
     runtimeclass LibraryViewModel : Microsoft.UI.Xaml.Data.INotifyPropertyChanged
     {
         LibraryViewModel();
 
         Windows.Foundation.Collections.IObservableVector<TrackItem> Tracks { get; };
         Windows.Foundation.Collections.IObservableVector<PlaylistItem> Playlists { get; };
-        Windows.Foundation.Collections.IObservableVector<TrackItem> DiscoverRecent { get; };
-        Windows.Foundation.Collections.IObservableVector<TrackItem> DiscoverTop { get; };
-        Windows.Foundation.Collections.IObservableVector<TrackItem> DiscoverShuffle { get; };
+        /// 最近加入曲库的曲目（对应「最近添加」视图）。
+        Windows.Foundation.Collections.IObservableVector<TrackItem> RecentTracks { get; };
+        /// 播放次数最多的曲目（对应「常听」视图）。
+        Windows.Foundation.Collections.IObservableVector<TrackItem> TopTracks { get; };
         /// Contents of the playlist currently open in the playlist page.
         Windows.Foundation.Collections.IObservableVector<TrackItem> PlaylistTracks { get; };
 
@@ -110,11 +111,12 @@
         Windows.Foundation.IAsyncAction OpenPlaylistAsync(String playlistId);
         void PlayPlaylist(String playlistId);
         void PlayAll();
+        /// 随机放一批：从曲库里随机挑 count 首连续播放。
+        void PlayRandom(Int32 count);
     }
 
-    /// The 个性推荐 page: engine status, category chips and the feed /
-    /// category / similar lists with their feedback loop. Backed by the local
-    /// MIR engine (music-recommend, https://github.com/PT123123/music-recommend).
+    /// 推荐页：引擎状态、分类入口和推荐流 / 分类 / 相似歌曲列表，附反馈闭环。
+    /// 由本地 MIR 引擎驱动（music-recommend, https://github.com/PT123123/music-recommend）。
     runtimeclass RecommendViewModel : Microsoft.UI.Xaml.Data.INotifyPropertyChanged
     {
         RecommendViewModel();

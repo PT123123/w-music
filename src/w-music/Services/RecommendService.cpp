@@ -671,7 +671,7 @@ namespace wm::app
         if (tl.curve.empty())
         {
             // A row written before the full-track pass exists but has no curve.
-            tl.note = L"这首歌还是旧版分析，没有全曲响度曲线；在「个性推荐」页重新分析曲库后有。";
+            tl.note = L"这首歌还是旧版分析，没有全曲响度曲线；在「推荐」页重新分析曲库后有。";
             return tl;
         }
 
@@ -825,7 +825,7 @@ namespace wm::app
         try
         {
             // A curve is worth a request, not worth starting Python for. Users
-            // who never opened 个性推荐 get the honest reason instead of a
+            // who never opened 推荐 get the honest reason instead of a
             // background process.
             if (!m_ready && !wm::app::Settings().RecommendPrewarm())
             {
@@ -1781,7 +1781,8 @@ namespace wm::app
         co_return RowsOf(text, L"recommendations").GetView();
     }
 
-    IAsyncAction RecommendService::SendFeedbackAsync(hstring trackId, hstring eventId)
+    IAsyncAction RecommendService::SendFeedbackAsync(
+        hstring trackId, hstring eventId, double playSeconds, double completionRatio)
     {
         if (!m_ready || trackId.empty())
         {
@@ -1791,6 +1792,14 @@ namespace wm::app
         body["user_id"] = "local-user";
         body["track_id"] = Utf8(trackId);
         body["event"] = Utf8(eventId);
+        if (playSeconds >= 0.0)
+        {
+            body["play_seconds"] = playSeconds;
+        }
+        if (completionRatio >= 0.0)
+        {
+            body["completion_ratio"] = std::clamp(completionRatio, 0.0, 1.0);
+        }
         co_await RequestJsonAsync(hstring{ L"POST" }, L"/v1/feed/feedback",
                                   wm::core::json::Serialize(body, false));
     }
@@ -1798,7 +1807,8 @@ namespace wm::app
     // The engine side resolves file_path -> track_id with a read-only lookup
     // (server.py /v1/feed/feedback), so gestures on plain library tracks can
     // feed the taste profile without knowing content hashes.
-    IAsyncAction RecommendService::SendFeedbackForPathAsync(hstring filePath, hstring eventId)
+    IAsyncAction RecommendService::SendFeedbackForPathAsync(
+        hstring filePath, hstring eventId, double playSeconds, double completionRatio)
     {
         if (!m_ready || filePath.empty())
         {
@@ -1808,6 +1818,14 @@ namespace wm::app
         body["user_id"] = "local-user";
         body["file_path"] = Utf8(filePath);
         body["event"] = Utf8(eventId);
+        if (playSeconds >= 0.0)
+        {
+            body["play_seconds"] = playSeconds;
+        }
+        if (completionRatio >= 0.0)
+        {
+            body["completion_ratio"] = std::clamp(completionRatio, 0.0, 1.0);
+        }
         co_await RequestJsonAsync(hstring{ L"POST" }, L"/v1/feed/feedback",
                                   wm::core::json::Serialize(body, false));
     }
@@ -1834,7 +1852,7 @@ namespace wm::app
     {
         if (trackPaths.empty())
         {
-            co_return hstring{ L"本地曲库为空：请先在「发现音乐」添加音乐文件夹" };
+            co_return hstring{ L"本地曲库为空：请先在「我的音乐」页添加音乐文件夹" };
         }
 
         hstring const startError = co_await EnsureStartedAsync();
@@ -1948,7 +1966,7 @@ namespace wm::app
 
             // 结尾一次增量扫描：所有文件此刻都已分析过（逐首阶段写进了引擎的
             // 库），这一步只核对签名不重新解码，顺便重建推荐侧的 embedding +
-            // FAISS——结构卡片用不到它们，但个性推荐页要用。
+            // FAISS——结构卡片用不到它们，但推荐页要用。
             if (progress)
             {
                 progress(hstring{ L"逐首分析完成（新增 " + std::to_wstring(totalIndexed) +

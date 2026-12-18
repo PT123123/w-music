@@ -14,10 +14,14 @@ namespace wm::app
     /// folder on purpose, so deploying a new build cannot touch a library.
     std::filesystem::path DataDirectory();
     std::filesystem::path LibraryFilePath();
+    /// SQLite library database (migrated from library.json on first start).
+    std::filesystem::path LibraryDbPath();
     std::filesystem::path SettingsFilePath();
     /// Last-seen recommend-engine answers, so the page can paint instantly (and
     /// offline) instead of waiting for the Python process to boot.
     std::filesystem::path RecommendCacheFilePath();
+    /// State of unfinished download-queue jobs, so a restart can resume them.
+    std::filesystem::path DownloadQueueFilePath();
     void EnsureDataDirectory();
 
     // ---- UI thread helpers ----

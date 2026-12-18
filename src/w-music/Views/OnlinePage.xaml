@@ -14,37 +14,26 @@
             <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
             <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
 
-        <!-- ===== header (title + tagline + library tools, like a-music's 发现 header) ===== -->
+        <!-- ===== header：这页回答什么问题 ===== -->
         <Border Grid.Row="0"
                 CornerRadius="10"
                 Padding="20,16"
                 Background="{ThemeResource WmCardBrush}"
                 BorderBrush="{ThemeResource WmBorderBrush}"
                 BorderThickness="1">
-            <Grid ColumnSpacing="12">
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="Auto" />
-                </Grid.ColumnDefinitions>
-
-                <StackPanel Grid.Column="0" Spacing="6">
-                    <StackPanel Orientation="Horizontal" Spacing="10">
-                        <FontIcon Glyph="&#xE774;" FontSize="20" Foreground="{ThemeResource WmAccentBrush}" Margin="0,2,0,0" />
-                        <TextBlock Text="在线发现" FontSize="26" FontWeight="SemiBold" />
-                    </StackPanel>
-                    <TextBlock x:Name="HeaderTagline"
-                               FontSize="12.5" Opacity="0.75" TextWrapping="Wrap" />
-                    <TextBlock x:Name="LibraryStatsLine"
-                               FontSize="12" Opacity="0.6" TextWrapping="Wrap" />
+            <StackPanel Spacing="6">
+                <StackPanel Orientation="Horizontal" Spacing="10">
+                    <FontIcon Glyph="&#xE774;" FontSize="20" Foreground="{ThemeResource WmAccentBrush}" Margin="0,2,0,0" />
+                    <TextBlock Text="在线" FontSize="26" FontWeight="SemiBold" />
                 </StackPanel>
-
-                <Button Grid.Column="1" x:Name="RescanButton"
-                        Content="重新扫描"
-                        VerticalAlignment="Top"
-                        ToolTipService.ToolTip="重新扫描本地音乐文件夹" />
-            </Grid>
+                <TextBlock FontSize="12.5" Opacity="0.85" TextWrapping="Wrap"
+                           Text="我本机曲库里没有的歌在这儿找：搜到能直接试听，下载完自动进「我的音乐」。" />
+                <TextBlock x:Name="HeaderTagline"
+                           FontSize="12" Opacity="0.6" TextWrapping="Wrap" />
+            </StackPanel>
         </Border>
 
         <!-- ===== source switcher ===== -->
@@ -203,9 +192,9 @@
                                 <TextBlock Text="热门搜索" FontSize="13" FontWeight="SemiBold" Opacity="0.85" />
                                 <VariableSizedWrapGrid Orientation="Horizontal" x:Name="Net24HotList" HorizontalAlignment="Stretch" />
                             </StackPanel>
-                            <TextBlock Text="无损站：母带 / 环绕 / 无损三档。「母带源」和「无损源」是两套不同的 id，这里按来源分别取档，"
+                            <TextBlock Text="无损站提供母带 / 环绕 / 无损三档音质，不同来源的音质档分开取，对不上号的会被挡掉，不会下错歌。"
                                        FontSize="12" Opacity="0.6" TextWrapping="Wrap" />
-                            <TextBlock Text="对不上号的会被挡掉，不会下错歌。点行可先用无损试听。站点按天限制访问次数，大小是点的时候才去查的，查过一次就会记住。"
+                            <TextBlock Text="点行可以先试听。站点按天限制访问次数；每首的大小要点了才知道，查过一次就会记住。"
                                        FontSize="12" Opacity="0.6" TextWrapping="Wrap" />
                         </StackPanel>
                     </ScrollViewer>
@@ -351,8 +340,75 @@
             </Grid>
         </Grid>
 
+        <!-- ===== download queue (only visible while jobs exist) ===== -->
+        <Border Grid.Row="3" x:Name="QueuePanel"
+                CornerRadius="10" Padding="14,10"
+                Background="{ThemeResource WmCardBrush}"
+                BorderBrush="{ThemeResource WmBorderBrush}"
+                BorderThickness="1"
+                Visibility="Collapsed">
+            <Grid RowSpacing="6">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+
+                <Grid Grid.Row="0" ColumnSpacing="8">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock x:Name="QueueHeaderText" Text="下载队列" FontSize="13" FontWeight="SemiBold" VerticalAlignment="Center" />
+                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6">
+                        <Button x:Name="QueueRetryFailedButton" Content="重试失败" IsEnabled="False" />
+                        <Button x:Name="QueueClearCompletedButton" Content="清除已完成" IsEnabled="False" />
+                        <Button x:Name="QueueCancelAllButton" Content="全部取消" IsEnabled="False" />
+                    </StackPanel>
+                </Grid>
+
+                <ListView Grid.Row="1" x:Name="QueueList" MaxHeight="172" SelectionMode="None">
+                    <ListView.ItemTemplate>
+                        <DataTemplate x:DataType="local:DownloadQueueItem">
+                            <Grid Padding="2,4" ColumnSpacing="10">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+
+                                <ProgressBar Grid.Column="0" Width="120" Minimum="0" Maximum="100"
+                                             Value="{x:Bind ProgressPercent, Mode=OneWay}"
+                                             Visibility="{x:Bind ProgressVisibility, Mode=OneWay}"
+                                             VerticalAlignment="Center" />
+                                <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                    <TextBlock Text="{x:Bind Title, Mode=OneWay}" FontSize="12.5" TextTrimming="CharacterEllipsis" />
+                                    <TextBlock Text="{x:Bind Subtitle, Mode=OneWay}" FontSize="11" Opacity="0.55" TextTrimming="CharacterEllipsis" />
+                                </StackPanel>
+                                <TextBlock Grid.Column="2" Text="{x:Bind StateText, Mode=OneWay}" FontSize="11.5" Opacity="0.8"
+                                           VerticalAlignment="Center" TextTrimming="CharacterEllipsis" MaxWidth="220" />
+                                <StackPanel Grid.Column="3" Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
+                                    <Button Click="OnQueueRetryClick" Width="30" Height="28" Padding="0"
+                                            Background="Transparent" BorderThickness="0"
+                                            Visibility="{x:Bind RetryVisibility, Mode=OneWay}"
+                                            ToolTipService.ToolTip="重试下载">
+                                        <FontIcon Glyph="&#xE72C;" FontSize="13" />
+                                    </Button>
+                                    <Button Click="OnQueueCancelClick" Width="30" Height="28" Padding="0"
+                                            Background="Transparent" BorderThickness="0"
+                                            ToolTipService.ToolTip="取消并移出队列">
+                                        <FontIcon Glyph="&#xE711;" FontSize="13" />
+                                    </Button>
+                                </StackPanel>
+                            </Grid>
+                        </DataTemplate>
+                    </ListView.ItemTemplate>
+                </ListView>
+            </Grid>
+        </Border>
+
         <!-- ===== status line ===== -->
-        <TextBlock Grid.Row="3" x:Name="OnlineStatus"
+        <TextBlock Grid.Row="4" x:Name="OnlineStatus"
                    FontSize="12.5" Opacity="0.8" TextWrapping="Wrap" />
     </Grid>
 </Page>

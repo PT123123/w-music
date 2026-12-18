@@ -3,6 +3,7 @@
 #include "Services/OnlineProviderService.h"
 #include "Services/AppPaths.h"
 #include "Services/BuiltinProviders.h"
+#include "Services/DiscoverSettings.h"
 #include "Services/LibraryService.h"
 #include "Services/Services.h"
 
@@ -352,6 +353,15 @@ namespace wm::app
         return hstring{ m_status };
     }
 
+    hstring OnlineProviderService::AdapterNameOf(hstring const& adapterId) const
+    {
+        if (wm::core::ProviderAdapter const* adapter = Find(adapterId))
+        {
+            return hstring{ Utf16(adapter->name) };
+        }
+        return adapterId;
+    }
+
     wm::core::ProviderAdapter const* OnlineProviderService::Find(hstring const& adapterId) const
     {
         const std::string wanted = Narrow(adapterId);
@@ -548,76 +558,6 @@ namespace wm::app
         }
     }
 
-    IAsyncOperation<winrt::w_music::TrackItem> OnlineProviderService::DownloadAsync(winrt::w_music::OnlineTrackItem item)
-    {
-        co_await winrt::resume_background();
-
-        if (item == nullptr)
-        {
-            co_return nullptr;
-        }
-
-        std::string url = Narrow(item.DownloadUrl());
-        const wm::core::ProviderAdapter* adapter = Find(item.SourceId());
-        if (adapter != nullptr && (url.empty() || adapter->detailRequired))
-        {
-            wm::core::ProviderEngine engine(*adapter, [this](wm::core::HttpRequest const& request) {
-                return Fetch(request);
-            });
-            const auto resolved = engine.Resolve(ToCore(item));
-            if (resolved.ok && !resolved.tracks.empty())
-            {
-                url = !resolved.tracks.front().downloadUrl.empty()
-                    ? resolved.tracks.front().downloadUrl
-                    : resolved.tracks.front().playUrl;
-            }
-        }
-        if (url.empty())
-        {
-            url = Narrow(item.PlayUrl());
-        }
-        if (url.empty())
-        {
-            co_return nullptr;
-        }
-
-        try
-        {
-            const std::wstring fileName = SanitizeFileName(Utf16(Narrow(item.Title()))) + ExtensionOfUrl(url);
-
-            auto folder = UserDataFolder(L"Downloads");
-            auto file = folder.CreateFileAsync(hstring{ fileName }, CreationCollisionOption::ReplaceExisting).get();
-            if (!DownloadTo(file, url, adapter))
-            {
-                co_return nullptr;
-            }
-
-            // Save the lyric next to the audio so the scanner picks it up.
-            if (adapter != nullptr && adapter->lyric.enabled)
-            {
-                wm::core::ProviderEngine engine(*adapter, [this](wm::core::HttpRequest const& request) {
-                    return Fetch(request);
-                });
-                const auto lyric = engine.Lyric(ToCore(item));
-                if (lyric.ok && !lyric.text.empty())
-                {
-                    auto lyricFile = folder.CreateFileAsync(
-                        hstring{ std::filesystem::path(fileName).stem().wstring() + L".lrc" },
-                        CreationCollisionOption::ReplaceExisting).get();
-                    FileIO::WriteTextAsync(lyricFile, Wide(lyric.text)).get();
-                }
-            }
-
-            auto track = wm::app::Library().ImportFileAsync(file).get();
-            co_await wm::app::ResumeOnUi();
-            co_return track;
-        }
-        catch (...)
-        {
-            co_return nullptr;
-        }
-    }
-
     void OnlineProviderService::PlayOnline(winrt::w_music::OnlineTrackItem const& item)
     {
         if (item == nullptr)
@@ -654,6 +594,40 @@ namespace wm::app
         };
     }
 
+    wm::core::QqSource OnlineProviderService::MakeQqSource() const
+    {
+        wm::core::QqSource source{ Transport() };
+        auto& settings = Settings();
+        if (settings.QqLoggedIn())
+        {
+            std::wstring const cookie{ settings.QqSessionCookie().c_str() };
+            std::wstring const uin{ settings.QqUin().c_str() };
+            source.SetSession(
+                Utf8(std::wstring_view{ cookie.data(), cookie.size() }),
+                Utf8(std::wstring_view{ uin.data(), uin.size() }));
+        }
+        return source;
+    }
+
+    wm::core::Net24Source& OnlineProviderService::Net24()
+    {
+        std::lock_guard<std::mutex> lock(m_net24Mutex);
+        std::wstring const base{ Settings().Net24BaseUrl().c_str() };
+        if (m_net24 == nullptr || m_net24BaseUrl != base)
+        {
+            m_net24 = std::make_unique<wm::core::Net24Source>(Narrow(hstring{ base }), Transport());
+            m_net24BaseUrl = base;
+        }
+        return *m_net24;
+    }
+
+    void OnlineProviderService::ResetNet24()
+    {
+        std::lock_guard<std::mutex> lock(m_net24Mutex);
+        m_net24.reset();
+        m_net24BaseUrl.clear();
+    }
+
     std::wstring OnlineProviderService::DownloadsDirectory() const
     {
         try
@@ -671,8 +645,25 @@ namespace wm::app
                                                   std::string const& url,
                                                   std::map<std::string, std::string> const& headers,
                                                   std::uint64_t expectedBytes,
-                                                  std::function<void(double)> progress) const
+                                                  std::function<void(double)> progress,
+                                                  std::function<bool()> isCancelled,
+                                                  std::wstring* error) const
     {
+        const std::filesystem::path part = std::filesystem::path{ filePath }.wstring() + L".part";
+        std::error_code ec;
+
+        // Resume from a .part left behind by an earlier attempt (kept on
+        // failure/cancel on purpose -- see the header comment).
+        std::uint64_t resumeFrom = 0;
+        if (std::filesystem::exists(part, ec))
+        {
+            const auto size = std::filesystem::file_size(part, ec);
+            if (!ec && size > 0)
+            {
+                resumeFrom = size;
+            }
+        }
+
         try
         {
             HttpRequestMessage message{ HttpMethod{ hstring{ L"GET" } }, Uri{ Wide(url) } };
@@ -689,29 +680,53 @@ namespace wm::app
             {
                 message.Headers().TryAppendWithoutValidation(L"User-Agent", kDefaultUserAgent);
             }
+            if (resumeFrom > 0)
+            {
+                message.Headers().TryAppendWithoutValidation(
+                    L"Range", L"bytes=" + std::to_wstring(resumeFrom) + L"-");
+            }
 
             auto response = m_http.SendRequestAsync(message, HttpCompletionOption::ResponseHeadersRead).get();
+            if (isCancelled && isCancelled())
+            {
+                if (error) *error = L"已取消";
+                return false;
+            }
             if (!response.IsSuccessStatusCode() || response.Content() == nullptr)
             {
+                if (error)
+                {
+                    *error = L"HTTP " + std::to_wstring(static_cast<int>(response.StatusCode()));
+                }
                 return false;
             }
 
-            std::uint64_t total = expectedBytes;
+            // A server that ignores ranges answers 200: restart from zero.
+            std::uint64_t offset = resumeFrom;
+            if (response.StatusCode() != HttpStatusCode::PartialContent)
+            {
+                offset = 0;
+            }
+
+            // For a 206 the Content-Length counts only the remaining bytes.
+            std::uint64_t remaining = expectedBytes > offset ? expectedBytes - offset : 0;
+            bool knownTotal = false;
             try
             {
-                // ContentLength is an IReference<uint64_t>, not a plain number.
                 auto const lengthRef = response.Content().Headers().ContentLength();
                 std::uint64_t const length = lengthRef ? lengthRef.Value() : 0;
                 if (length > 0)
                 {
-                    total = length;
+                    remaining = length;
+                    knownTotal = true;
                 }
             }
             catch (...)
             {
             }
+            const std::uint64_t total = offset + remaining;
 
-            auto report = [&progress, total](std::uint64_t done) {
+            auto report = [progress, total](std::uint64_t done) {
                 if (progress != nullptr)
                 {
                     progress(total > 0
@@ -721,33 +736,150 @@ namespace wm::app
             };
 
             auto input = response.Content().ReadAsInputStreamAsync().get();
-            auto file = StorageFile::GetFileFromPathAsync(filePath).get();
-            auto target = file.OpenAsync(FileAccessMode::ReadWrite).get();
-            auto output = target.GetOutputStreamAt(0);
+
+            // Plain CRT file handling: append for a range resume, truncate when
+            // the server restarted us.
+            std::ofstream out(part, std::ios::binary |
+                                        (offset > 0 ? std::ios::app : std::ios::trunc));
+            if (!out)
+            {
+                if (error) *error = L"无法写入本地文件";
+                return false;
+            }
 
             winrt::Windows::Storage::Streams::Buffer buffer{ 256 * 1024 };
-            std::uint64_t done = 0;
+            std::uint64_t done = offset;
+            report(done);
             while (true)
             {
+                if (isCancelled && isCancelled())
+                {
+                    // Keep the .part so the next attempt -- possibly the queue
+                    // after an app restart -- can resume from here.
+                    if (error) *error = L"已取消";
+                    return false;
+                }
                 auto read = input.ReadAsync(buffer, buffer.Capacity(),
                                             winrt::Windows::Storage::Streams::InputStreamOptions::None).get();
                 if (read.Length() == 0)
                 {
                     break;
                 }
-                output.WriteAsync(read).get();
+                out.write(reinterpret_cast<const char*>(read.data()),
+                          static_cast<std::streamsize>(read.Length()));
+                if (!out)
+                {
+                    if (error) *error = L"写入本地文件失败";
+                    return false;
+                }
                 done += read.Length();
                 report(done);
             }
-            output.FlushAsync().get();
+            out.flush();
+            out.close();
+
+            // A server hang-up mid-body truncates the file; the .part stays so
+            // the next attempt resumes rather than throwing the bytes away.
+            if (knownTotal && done < total)
+            {
+                if (error) *error = L"连接提前中断";
+                return false;
+            }
+
+            // Promote the finished .part onto the final name.
+            std::filesystem::remove(std::filesystem::path{ filePath }, ec);
+            ec.clear();
+            std::filesystem::rename(part, std::filesystem::path{ filePath }, ec);
+            if (ec)
+            {
+                if (error) *error = L"下载完成但无法落盘";
+                return false;
+            }
             return true;
         }
         catch (...)
         {
-            // Remove a partial file so a failed download is never imported.
-            std::error_code ec;
-            std::filesystem::remove(std::filesystem::path{ filePath }, ec);
+            if (error != nullptr && error->empty())
+            {
+                *error = L"网络错误";
+            }
             return false;
         }
+    }
+
+    IAsyncOperation<hstring> OnlineProviderService::DownloadAdapterTrackAsync(
+        winrt::w_music::OnlineTrackItem item,
+        std::wstring targetBase,
+        std::function<void(double)> progress,
+        std::function<bool()> isCancelled)
+    {
+        co_await winrt::resume_background();
+
+        hstring result;
+        try
+        {
+            if (item != nullptr)
+            {
+                std::string url = Narrow(item.DownloadUrl());
+                const wm::core::ProviderAdapter* adapter = Find(item.SourceId());
+                if (adapter != nullptr && (url.empty() || adapter->detailRequired))
+                {
+                    wm::core::ProviderEngine engine(*adapter, [this](wm::core::HttpRequest const& request) {
+                        return Fetch(request);
+                    });
+                    const auto resolved = engine.Resolve(ToCore(item));
+                    if (resolved.ok && !resolved.tracks.empty())
+                    {
+                        url = !resolved.tracks.front().downloadUrl.empty()
+                            ? resolved.tracks.front().downloadUrl
+                            : resolved.tracks.front().playUrl;
+                    }
+                }
+                if (url.empty())
+                {
+                    url = Narrow(item.PlayUrl());
+                }
+
+                if (!url.empty())
+                {
+                    const std::wstring finalPath = targetBase + ExtensionOfUrl(url);
+                    std::map<std::string, std::string> downloadHeaders;
+                    if (adapter != nullptr)
+                    {
+                        downloadHeaders = adapter->headers;
+                    }
+                    std::wstring error;
+                    if (DownloadUrlToFile(finalPath, url, downloadHeaders, 0,
+                                          std::move(progress), std::move(isCancelled), &error))
+                    {
+                        // Save the lyric next to the audio so the scanner picks it up.
+                        if (adapter != nullptr && adapter->lyric.enabled)
+                        {
+                            wm::core::ProviderEngine engine(*adapter, [this](wm::core::HttpRequest const& request) {
+                                return Fetch(request);
+                            });
+                            const auto lyric = engine.Lyric(ToCore(item));
+                            if (lyric.ok && !lyric.text.empty())
+                            {
+                                std::filesystem::path const lyricPath =
+                                    std::filesystem::path{ finalPath }.stem().wstring() + L".lrc";
+                                std::ofstream out(lyricPath, std::ios::binary | std::ios::trunc);
+                                if (out)
+                                {
+                                    out.write(lyric.text.data(),
+                                              static_cast<std::streamsize>(lyric.text.size()));
+                                }
+                            }
+                        }
+                        result = hstring{ finalPath };
+                    }
+                }
+            }
+        }
+        catch (...)
+        {
+            result = {};
+        }
+        co_return result;
     }
 } // namespace wm::app

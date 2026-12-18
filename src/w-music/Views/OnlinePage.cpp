@@ -5,11 +5,12 @@
 
 #include "Services/Services.h"
 #include "Services/OnlineProviderService.h"
+#include "Services/DownloadQueueService.h"
 #include "Services/DiscoverSettings.h"
-#include "Services/LibraryService.h"
 #include "Services/AppPaths.h"
 #include "ViewModels/PlayerViewModel.h"
 
+#include "Models/DownloadQueueItem.h"
 #include "Models/OnlineTrackItem.h"
 #include "Models/QualityChipItem.h"
 #include "Models/TrackItem.h"
@@ -81,23 +82,6 @@ namespace winrt::w_music::implementation
             return buffer;
         }
 
-        /// File name for a QQ download: "歌手 - 歌名.m4a" (a-music fileNameFor).
-        std::wstring QqFileName(winrt::w_music::OnlineTrackItem const& item)
-        {
-            std::wstring displayName = Trimmed(std::wstring{ item.Artist().c_str() });
-            if (!displayName.empty())
-            {
-                displayName += L" - ";
-            }
-            displayName += std::wstring{ item.Title().c_str() };
-            std::wstring base = SanitizeFileName(displayName);
-            if (base.size() > 120)
-            {
-                base.resize(120);
-            }
-            return base + L".m4a";
-        }
-
         std::wstring QualityNameOf(wm::core::Net24Quality quality)
         {
             return wm::app::Utf16(Net24QualityLabel(quality));
@@ -164,22 +148,6 @@ namespace winrt::w_music::implementation
             return item;
         }
 
-        /// QqSource pre-wired with the persisted login session (when present),
-        /// so preview/direct-url requests honour the logged-in account.
-        wm::core::QqSource QqSourceWithSession()
-        {
-            wm::core::QqSource source{ wm::app::Online().Transport() };
-            auto& settings = wm::app::Settings();
-            if (settings.QqLoggedIn())
-            {
-                std::wstring const cookie{ settings.QqSessionCookie().c_str() };
-                std::wstring const uin{ settings.QqUin().c_str() };
-                source.SetSession(
-                    wm::app::Utf8(std::wstring_view{ cookie.data(), cookie.size() }),
-                    wm::app::Utf8(std::wstring_view{ uin.data(), uin.size() }));
-            }
-            return source;
-        }
     } // namespace
 
     OnlinePage::OnlinePage()
@@ -197,12 +165,35 @@ namespace winrt::w_music::implementation
         });
         ResultList().SelectionChanged([this](auto&&, auto&&) { UpdateSelectionUi(); });
 
+        // ---- download queue panel ----
+        auto& queue = wm::app::DownloadQueue();
+        m_itemsSource = queue.Items();
+        QueueList().ItemsSource(m_itemsSource);
+        m_queueVectorChangedToken = m_itemsSource.VectorChanged(
+            [this](auto&&, auto&&) { RefreshQueuePanel(); });
+        queue.SetStateChangedHandler([this](int kind, std::wstring const& key, int state) {
+            OnQueueJobStateChanged(kind, key, state);
+        });
+        QueueRetryFailedButton().Click([this](auto&&, auto&&) { wm::app::DownloadQueue().RetryFailed(); });
+        QueueClearCompletedButton().Click([this](auto&&, auto&&) { wm::app::DownloadQueue().ClearCompleted(); });
+        QueueCancelAllButton().Click([this](auto&&, auto&&) { wm::app::DownloadQueue().CancelAll(); });
+
         RebuildSources();
         LoadAdapters();
         ApplySourceSelection(m_currentSource);
         RefreshQqLoginUi();
         RefreshSuggestions();
-        RefreshLibraryStats();
+        RefreshQueuePanel();
+    }
+
+    OnlinePage::~OnlinePage()
+    {
+        // The queue service outlives the page; drop the hooks that point here.
+        wm::app::DownloadQueue().SetStateChangedHandler(nullptr);
+        if (m_itemsSource != nullptr)
+        {
+            m_itemsSource.VectorChanged(m_queueVectorChangedToken);
+        }
     }
 
     // =====================================================================
@@ -239,11 +230,11 @@ namespace winrt::w_music::implementation
 
         if (source == L"qq")
         {
-            HeaderTagline().Text(L"QQ音乐公共接口 · 在线试听 · 下载 m4a（复刻 a-music 发现页）");
+            HeaderTagline().Text(L"QQ音乐 · 在线试听 · 下载 m4a");
         }
         else if (source == L"net24")
         {
-            HeaderTagline().Text(L"母带 / 环绕 / 无损 · 直链 flac（复刻 a-music 发现页）");
+            HeaderTagline().Text(L"母带 / 环绕 / 无损 · 直接下载 flac");
         }
         else
         {
@@ -287,44 +278,6 @@ namespace winrt::w_music::implementation
         {
             Net24Submit(word);
         }
-    }
-
-    winrt::fire_and_forget OnlinePage::RescanAsync()
-    {
-        auto lifetime = get_strong();
-        RescanButton().IsEnabled(false);
-        OnlineStatus().Text(L"正在重新扫描本地音乐文件夹…");
-        co_await wm::app::Library().RescanAsync();
-        co_await wm::app::ResumeOnUi();
-        RescanButton().IsEnabled(true);
-        RefreshLibraryStats();
-        OnlineStatus().Text(L"本地曲库已更新");
-    }
-
-    void OnlinePage::OnRescanClick(IInspectable const&, RoutedEventArgs const&)
-    {
-        RescanAsync();
-    }
-
-    void OnlinePage::RefreshLibraryStats()
-    {
-        std::size_t tracks = 0;
-        std::size_t favorites = 0;
-        for (winrt::w_music::TrackItem const& track : wm::app::Library().Tracks())
-        {
-            if (track == nullptr)
-            {
-                continue;
-            }
-            ++tracks;
-            if (track.IsFavorite())
-            {
-                ++favorites;
-            }
-        }
-        LibraryStatsLine().Text(hstring{
-            L"本地 " + std::to_wstring(tracks) + L" 首 · 收藏 " + std::to_wstring(favorites) +
-            L" 首 · 下载完自动加入本地曲库（下载到 Downloads 文件夹）" });
     }
 
     void OnlinePage::RefreshSuggestions()
@@ -502,7 +455,7 @@ namespace winrt::w_music::implementation
         std::string url;
         co_await winrt::resume_background();
         {
-            wm::core::QqSource source = QqSourceWithSession();
+            wm::core::QqSource source = wm::app::Online().MakeQqSource();
             url = source.DirectUrl(Narrow(item.Id()));
         }
         co_await wm::app::ResumeOnUi();
@@ -710,94 +663,41 @@ namespace winrt::w_music::implementation
         }
     }
 
-    winrt::fire_and_forget OnlinePage::RunQqDownload(winrt::w_music::OnlineTrackItem item,
-                                                     Button downloadButton)
+    void OnlinePage::RunQqDownload(winrt::w_music::OnlineTrackItem item,
+                                   Button downloadButton)
     {
-        auto lifetime = get_strong();
         const std::wstring mid{ item.Id().c_str() };
-        if (m_qqDownloading.contains(mid) || m_qqDownloaded.contains(mid))
+        const std::wstring title{ item.Title().c_str() };
+
+        // The queue owns download state now (and remembers it across restarts).
+        const int state = wm::app::DownloadQueue().JobStateOf(L"qq:" + mid);
+        if (state == wm::app::DownloadQueueService::StateCompleted)
         {
-            co_return;
+            downloadButton.Content(winrt::box_value(hstring{ L"✓" }));
+            OnlineStatus().Text(hstring{ L"《" + title + L"》已经在曲库里了" });
+            return;
         }
-        m_qqDownloading.insert(mid);
+        if (state >= 0)
+        {
+            OnlineStatus().Text(hstring{ L"《" + title + L"》已经在下载队列中" });
+            return;
+        }
+
         winrt::Windows::Foundation::IInspectable const originalContent = downloadButton.Content();
         downloadButton.IsEnabled(false);
         downloadButton.Content(winrt::box_value(hstring{ L"…" }));
-        OnlineStatus().Text(hstring{ L"解析下载地址：" + std::wstring{ item.Title().c_str() } + L" …" });
-
-        std::string url;
-        co_await winrt::resume_background();
+        if (wm::app::DownloadQueue().EnqueueQq(item))
         {
-            wm::core::QqSource source = QqSourceWithSession();
-            url = source.DirectUrl(Narrow(item.Id()));
+            m_qqButtons[mid] = { originalContent, downloadButton };
+            OnlineStatus().Text(hstring{ L"已加入下载队列：" + title +
+                                         L"，完成后自动加入本地曲库。" });
         }
-        co_await wm::app::ResumeOnUi();
-        if (url.empty())
+        else
         {
-            OnlineStatus().Text(hstring{ L"《" + std::wstring{ item.Title().c_str() } +
-                                         L"》需要 VIP 或已下架，无法下载" });
             downloadButton.Content(originalContent);
             downloadButton.IsEnabled(true);
-            m_qqDownloading.erase(mid);
-            co_return;
+            OnlineStatus().Text(hstring{ L"《" + title + L"》已在曲库或队列中" });
         }
-
-        // Stream the m4a into the Downloads folder, then import it.
-        std::filesystem::path const target =
-            std::filesystem::path{ wm::app::Online().DownloadsDirectory() } / QqFileName(item);
-        OnlineStatus().Text(hstring{ L"开始下载：" + std::wstring{ item.Title().c_str() } });
-
-        bool ok = false;
-        co_await winrt::resume_background();
-        {
-            double lastFraction = -1.0;
-            ok = wm::app::Online().DownloadUrlToFile(
-                target.wstring(), url, wm::core::QqSource::DownloadHeaders(), 0,
-                [this, &lastFraction](double fraction) {
-                    if (fraction - lastFraction >= 0.01 || fraction >= 1.0)
-                    {
-                        lastFraction = fraction;
-                        PostStatus(L"下载中 " + std::to_wstring(static_cast<int>(fraction * 100)) + L"%");
-                    }
-                });
-        }
-        co_await wm::app::ResumeOnUi();
-
-        if (!ok)
-        {
-            OnlineStatus().Text(hstring{ L"下载失败：" + std::wstring{ item.Title().c_str() } });
-            downloadButton.Content(originalContent);
-            downloadButton.IsEnabled(true);
-            m_qqDownloading.erase(mid);
-            co_return;
-        }
-
-        winrt::w_music::TrackItem imported{ nullptr };
-        try
-        {
-            auto file = co_await winrt::Windows::Storage::StorageFile::GetFileFromPathAsync(target.wstring());
-            imported = co_await wm::app::Library().ImportFileAsync(file);
-        }
-        catch (...)
-        {
-            imported = nullptr;
-        }
-        co_await wm::app::ResumeOnUi();
-
-        m_qqDownloading.erase(mid);
-        if (imported == nullptr)
-        {
-            OnlineStatus().Text(hstring{ L"下载完成但导入失败：" + std::wstring{ item.Title().c_str() } });
-            downloadButton.Content(originalContent);
-            downloadButton.IsEnabled(true);
-            co_return;
-        }
-
-        m_qqDownloaded.insert(mid);
-        downloadButton.Content(winrt::box_value(hstring{ L"✓" }));
-        OnlineStatus().Text(hstring{ L"已下载：" + std::wstring{ item.Title().c_str() } +
-                                     L"（已加入本地曲库）" });
-        RefreshLibraryStats();
     }
 
     // =====================================================================
@@ -806,9 +706,10 @@ namespace winrt::w_music::implementation
 
     void OnlinePage::RebuildSources()
     {
-        m_net24 = std::make_unique<wm::core::Net24Source>(
-            Narrow(hstring{ wm::app::Settings().Net24BaseUrl() }),
-            wm::app::Online().Transport());
+        // The source handle lives in OnlineProviderService now (the download
+        // queue shares it); dropping it here makes the next use rebuild from
+        // the current base URL.
+        wm::app::Online().ResetNet24();
     }
 
     void OnlinePage::UpdateNet24ConfigVisibility()
@@ -871,7 +772,7 @@ namespace winrt::w_music::implementation
         {
             // Both catalogues (searchOnlineMusicOne/Two) are fetched and folded
             // inside the source, exactly like a-music's Net24Api.search.
-            for (wm::core::Net24Song const& song : m_net24->Search(Narrow(query), 1))
+            for (wm::core::Net24Song const& song : wm::app::Online().Net24().Search(Narrow(query), 1))
             {
                 auto item = ToNet24Item(song);
                 for (winrt::w_music::QualityChipItem const& chip : item.Qualities())
@@ -931,7 +832,7 @@ namespace winrt::w_music::implementation
         co_await winrt::resume_background();
         {
             // Preview streams the lightest tier the row can serve.
-            result = m_net24->Preview(song);
+            result = wm::app::Online().Net24().Preview(song);
         }
         co_await wm::app::ResumeOnUi();
         m_net24Previewing = false;
@@ -1001,7 +902,9 @@ namespace winrt::w_music::implementation
         auto lifetime = get_strong();
         wm::core::Net24Song const song = ToNet24Song(row);
         const std::wstring key = wm::app::Utf16(song.Key(quality));
-        if (m_net24Resolving || m_net24Downloading.contains(key) || m_net24Done.contains(key))
+        const int queuedState = wm::app::DownloadQueue().JobStateOf(key);
+        if (m_net24Resolving ||
+            (queuedState >= 0 && queuedState != wm::app::DownloadQueueService::StateFailed))
         {
             co_return;
         }
@@ -1016,7 +919,7 @@ namespace winrt::w_music::implementation
             // Each detail lookup costs one of the site's daily quota slots;
             // successful lookups are cached inside the source (and remembered
             // below), so repeat asks are free.
-            result = m_net24->Resolve(song, quality);
+            result = wm::app::Online().Net24().Resolve(song, quality);
         }
         co_await wm::app::ResumeOnUi();
         m_net24Resolving = false;
@@ -1073,83 +976,26 @@ namespace winrt::w_music::implementation
         }
     }
 
-    winrt::fire_and_forget OnlinePage::RunNet24Download(winrt::w_music::OnlineTrackItem row,
-                                                        wm::core::Net24Quality quality)
+    void OnlinePage::RunNet24Download(winrt::w_music::OnlineTrackItem row,
+                                      wm::core::Net24Quality quality)
     {
-        auto lifetime = get_strong();
         const std::wstring key = wm::app::Utf16(ToNet24Song(row).Key(quality));
-        if (m_net24Downloading.contains(key) || m_net24Done.contains(key))
-        {
-            co_return;
-        }
         auto const resolved = m_net24Sizes.find(key);
         if (resolved == m_net24Sizes.end())
         {
-            co_return;
+            return;
         }
-        wm::core::Net24Download const download = resolved->second;
-        m_net24Downloading.insert(key);
-
-        OnlineStatus().Text(hstring{ L"开始下载：" + std::wstring{ row.Title().c_str() } + L" · " +
-                                     wm::app::Utf16(download.quality) + L" " +
-                                     wm::app::Utf16(download.sizeText) });
-
-        std::filesystem::path const target =
-            std::filesystem::path{ wm::app::Online().DownloadsDirectory() } /
-            std::wstring{ wm::app::Utf16(download.fileName) };
-
-        bool ok = false;
-        co_await winrt::resume_background();
+        if (wm::app::DownloadQueue().EnqueueNet24(row, quality, resolved->second))
         {
-            double lastFraction = -1.0;
-            std::uint64_t const total = static_cast<std::uint64_t>(std::max<std::int64_t>(download.sizeBytes, 0));
-            ok = wm::app::Online().DownloadUrlToFile(
-                target.wstring(), download.url, m_net24->DownloadHeaders(), total,
-                [this, &lastFraction, total](double fraction) {
-                    if (fraction - lastFraction >= 0.01 || fraction >= 1.0)
-                    {
-                        lastFraction = fraction;
-                        std::wstring line = L"下载中 " +
-                            std::to_wstring(static_cast<int>(fraction * 100)) + L"%";
-                        if (total > 0)
-                        {
-                            line += L" · " + FmtBytes(static_cast<std::uint64_t>(fraction * total)) +
-                                    L" / " + FmtBytes(total);
-                        }
-                        PostStatus(line);
-                    }
-                });
+            OnlineStatus().Text(hstring{ L"已加入下载队列：" + std::wstring{ row.Title().c_str() } +
+                                         L" · " + QualityNameOf(quality) +
+                                         L"，完成后自动加入本地曲库。" });
         }
-        co_await wm::app::ResumeOnUi();
-        m_net24Downloading.erase(key);
-
-        if (!ok)
+        else
         {
-            OnlineStatus().Text(hstring{ L"下载失败：" + std::wstring{ row.Title().c_str() } });
-            co_return;
+            OnlineStatus().Text(hstring{ L"《" + std::wstring{ row.Title().c_str() } +
+                                         L"》已在曲库或队列中" });
         }
-
-        winrt::w_music::TrackItem imported{ nullptr };
-        try
-        {
-            auto file = co_await winrt::Windows::Storage::StorageFile::GetFileFromPathAsync(target.wstring());
-            imported = co_await wm::app::Library().ImportFileAsync(file);
-        }
-        catch (...)
-        {
-            imported = nullptr;
-        }
-        co_await wm::app::ResumeOnUi();
-        if (imported == nullptr)
-        {
-            OnlineStatus().Text(hstring{ L"下载完成但导入失败：" + std::wstring{ row.Title().c_str() } });
-            co_return;
-        }
-
-        m_net24Done.insert(key);
-        OnlineStatus().Text(hstring{ L"已下载：" + std::wstring{ row.Title().c_str() } + L"（" +
-                                     wm::app::Utf16(download.quality) + L"，已加入本地曲库）" });
-        RefreshLibraryStats();
     }
 
     // =====================================================================
@@ -1321,56 +1167,140 @@ namespace winrt::w_music::implementation
             : L"试听失败：文件下载不下来，稍后再试。");
     }
 
-    winrt::fire_and_forget OnlinePage::DownloadItemsAsync(
+    void OnlinePage::DownloadItemsAsync(
         IVectorView<IInspectable> items)
     {
-        auto lifetime = get_strong();
-        if (items.Size() == 0)
+        // The queue runs up to three downloads at once, shows per-row progress
+        // in the panel below and survives restarts.
+        const int added = wm::app::DownloadQueue().EnqueueAdapter(items);
+        if (added <= 0)
         {
-            co_return;
+            OnlineStatus().Text(L"所选歌曲都已在队列或曲库中。");
+            return;
+        }
+        OnlineStatus().Text(hstring{ L"已加入下载队列 " + std::to_wstring(added) +
+                                     L" 首，完成后自动加入本地曲库。" });
+    }
+
+    // =====================================================================
+    // == download queue panel                                            ==
+    // =====================================================================
+
+    void OnlinePage::RefreshQueuePanel()
+    {
+        auto items = wm::app::DownloadQueue().Items();
+        const std::uint32_t count = items.Size();
+        int running = 0;
+        int failed = 0;
+        int completed = 0;
+        for (std::uint32_t i = 0; i < count; ++i)
+        {
+            auto const item = items.GetAt(i);
+            if (item.IsDownloading())
+            {
+                ++running;
+            }
+            else if (item.IsFailed())
+            {
+                ++failed;
+            }
+            else if (item.IsCompleted())
+            {
+                ++completed;
+            }
         }
 
-        DownloadRing().IsActive(true);
-        DownloadSelectedButton().IsEnabled(false);
-
-        std::uint32_t ok = 0;
-        for (std::uint32_t i = 0; i < items.Size(); ++i)
+        QueuePanel().Visibility(count > 0 ? Visibility::Visible : Visibility::Collapsed);
+        std::wstring header = L"下载队列";
+        if (count > 0)
         {
-            auto item = items.GetAt(i).try_as<winrt::w_music::OnlineTrackItem>();
-            if (item == nullptr)
+            header += L"（共 " + std::to_wstring(count) + L" 项";
+            if (running > 0)
             {
-                continue;
+                header += L" · 下载中 " + std::to_wstring(running);
             }
-            OnlineStatus().Text(hstring{ L"下载中（" + std::to_wstring(i + 1) + L"/" +
-                                         std::to_wstring(items.Size()) + L"）：" +
-                                         std::wstring{ item.Title().c_str() } + L" …" });
-            auto track = co_await wm::app::Online().DownloadAsync(item);
-            // DownloadAsync failure paths finish on a background thread.
-            co_await wm::app::ResumeOnUi();
-            if (track != nullptr)
+            if (failed > 0)
             {
-                ++ok;
+                header += L" · 失败 " + std::to_wstring(failed);
             }
-            else
+            if (completed > 0)
             {
-                OnlineStatus().Text(hstring{ L"下载失败：" + std::wstring{ item.Title().c_str() } +
-                                             L"（源没有给出可用地址，或文件无法入库）" });
+                header += L" · 完成 " + std::to_wstring(completed);
             }
+            header += L"）";
         }
+        QueueHeaderText().Text(header);
+        QueueRetryFailedButton().IsEnabled(failed > 0);
+        QueueClearCompletedButton().IsEnabled(completed > 0);
+        QueueCancelAllButton().IsEnabled(count > 0);
+    }
 
-        DownloadRing().IsActive(false);
-        UpdateSelectionUi();
-        RefreshLibraryStats();
-
-        if (ok == items.Size())
+    void OnlinePage::OnQueueJobStateChanged(int kind, std::wstring const& dedupeKey, int state)
+    {
+        // The QQ row buttons carry the …/✓ markers; net24 chips rely on the
+        // queue guard alone, so only the QQ map needs updating here.
+        if (kind != wm::app::DownloadQueueService::KindQq)
         {
-            OnlineStatus().Text(hstring{ L"完成：已把 " + std::to_wstring(ok) +
-                                         L" 首加入本地曲库，到「我的音乐」里查看。" });
+            return;
+        }
+        constexpr std::size_t kPrefix = 3; // "qq:"
+        if (dedupeKey.size() <= kPrefix)
+        {
+            return;
+        }
+        auto const it = m_qqButtons.find(dedupeKey.substr(kPrefix));
+        if (it == m_qqButtons.end())
+        {
+            return;
+        }
+        if (state == wm::app::DownloadQueueService::StateCompleted)
+        {
+            it->second.second.Content(winrt::box_value(hstring{ L"✓" }));
+            it->second.second.IsEnabled(true);
         }
         else
         {
-            OnlineStatus().Text(hstring{ L"完成：成功 " + std::to_wstring(ok) + L" / 失败 " +
-                                         std::to_wstring(items.Size() - ok) + L"。成功部分已加入本地曲库。" });
+            // Failed (or back to pending after a retry): restore the glyph.
+            it->second.second.Content(it->second.first);
+            it->second.second.IsEnabled(true);
         }
+        m_qqButtons.erase(it);
+    }
+
+    void OnlinePage::OnQueueRetryClick(IInspectable const& sender, RoutedEventArgs const&)
+    {
+        if (auto button = sender.try_as<Button>())
+        {
+            if (auto item = button.DataContext().try_as<winrt::w_music::DownloadQueueItem>())
+            {
+                wm::app::DownloadQueue().RetryItem(std::wstring{ item.Id().c_str() });
+            }
+        }
+    }
+
+    void OnlinePage::OnQueueCancelClick(IInspectable const& sender, RoutedEventArgs const&)
+    {
+        if (auto button = sender.try_as<Button>())
+        {
+            if (auto item = button.DataContext().try_as<winrt::w_music::DownloadQueueItem>())
+            {
+                wm::app::DownloadQueue().CancelItem(std::wstring{ item.Id().c_str() });
+            }
+        }
+    }
+
+    void OnlinePage::OnQueueRetryFailedClick(IInspectable const&, RoutedEventArgs const&)
+    {
+        wm::app::DownloadQueue().RetryFailed();
+    }
+
+    void OnlinePage::OnQueueClearCompletedClick(IInspectable const&, RoutedEventArgs const&)
+    {
+        wm::app::DownloadQueue().ClearCompleted();
+    }
+
+    void OnlinePage::OnQueueCancelAllClick(IInspectable const&, RoutedEventArgs const&)
+    {
+        wm::app::DownloadQueue().CancelAll();
     }
 } // namespace winrt::w_music::implementation

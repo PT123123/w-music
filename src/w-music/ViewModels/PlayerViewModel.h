@@ -142,6 +142,7 @@ namespace winrt::w_music::implementation
         void OnTick();
         void HandleMediaEnded();
         void SyncPlayingState();
+        void RecordPlaybackFeedback();
         void PushSpectrumToUi();
         void SyncFavoriteState();
         /// Restores position / pause state after SetEqualizerEnabled re-bound the source.
@@ -225,6 +226,11 @@ namespace winrt::w_music::implementation
 
         double m_positionSeconds = 0.0;
         double m_durationSeconds = 0.0;
+        double m_feedbackLastPositionSeconds = 0.0;
+        double m_feedbackPlayedSeconds = 0.0;
+        double m_feedbackReportedSeconds = 0.0;
+        double m_feedbackDurationSeconds = 0.0;
+        bool m_feedbackIgnoreNextPositionDelta = false;
         double m_volume = 0.8;
         bool m_isMuted = false;
         bool m_isPlaying = false;

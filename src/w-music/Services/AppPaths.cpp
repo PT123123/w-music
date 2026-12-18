@@ -305,6 +305,11 @@ namespace wm::app
         return DataDirectory() / L"library.json";
     }
 
+    std::filesystem::path LibraryDbPath()
+    {
+        return DataDirectory() / L"library.db";
+    }
+
     std::filesystem::path SettingsFilePath()
     {
         return DataDirectory() / L"settings.json";
@@ -313,6 +318,11 @@ namespace wm::app
     std::filesystem::path RecommendCacheFilePath()
     {
         return DataDirectory() / L"recommend-cache.json";
+    }
+
+    std::filesystem::path DownloadQueueFilePath()
+    {
+        return DataDirectory() / L"downloads.json";
     }
 
     void EnsureDataDirectory()

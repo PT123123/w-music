@@ -7,7 +7,7 @@
 
 namespace winrt::w_music::implementation
 {
-    /// Drives the 个性推荐 page on top of the local MIR engine (the separate
+    /// Drives the 推荐 page on top of the local MIR engine (the separate
     /// music-recommend project, https://github.com/PT123123/music-recommend).
     ///
     /// One list (Items) shows whichever slice was loaded last:

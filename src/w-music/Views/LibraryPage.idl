@@ -9,5 +9,13 @@ namespace w_music
         /// Wired from the item template (Tag carries the track id).
         void OnFavoriteClick(IInspectable sender, Microsoft.UI.Xaml.RoutedEventArgs args);
         void OnAddToPlaylistClick(IInspectable sender, Microsoft.UI.Xaml.RoutedEventArgs args);
+
+        /// Library actions: pick a folder, rescan, shuffle a batch, switch view.
+        void OnAddFolderClick(IInspectable sender, Microsoft.UI.Xaml.RoutedEventArgs args);
+        void OnRescanClick(IInspectable sender, Microsoft.UI.Xaml.RoutedEventArgs args);
+        void OnShuffleClick(IInspectable sender, Microsoft.UI.Xaml.RoutedEventArgs args);
+        void OnPlayClicked(IInspectable sender, Microsoft.UI.Xaml.RoutedEventArgs args);
+        void OnSearchChanged(IInspectable sender, Microsoft.UI.Xaml.Controls.AutoSuggestBoxTextChangedEventArgs args);
+        void OnViewChipClick(IInspectable sender, Microsoft.UI.Xaml.RoutedEventArgs args);
     }
 }

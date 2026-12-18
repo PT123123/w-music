@@ -9,50 +9,62 @@
     Loaded="OnLoaded"
     Unloaded="OnUnloaded">
 
-    <!-- 页面背景透明：整窗主题渐变（MainWindow 的 RootHost）直接透过来 -->
+    <!-- 页面背景透明：整窗主题渐变（MainWindow 的 RootHost）直接透过来。
+         这一页只回答一件事：从我本机的歌里，下一首想听什么。
+         引擎本身（目录 / 端口 / 缓存）不是内容，是这台推荐页能跑起来的前提，
+         所以收进页面顶部一行可展开的诊断条里。 -->
     <Grid Background="Transparent">
         <ScrollViewer>
-            <StackPanel Padding="28,20,28,28" Spacing="20">
+            <StackPanel Padding="28,20,28,28" Spacing="18">
 
-                <!-- ===== 顶部横幅：引擎状态 + 全部动作入口 ===== -->
+                <!-- ===== 顶部横幅：这页回答什么问题 + 全部动作入口 ===== -->
                 <Border CornerRadius="14"
                         Padding="28,24"
                         BorderBrush="{ThemeResource WmBorderBrush}"
                         BorderThickness="1"
                         Background="{ThemeResource WmHeroGradientBrush}">
                     <StackPanel Spacing="10">
-                        <TextBlock Text="个性推荐"
+                        <TextBlock Text="推荐"
                                    FontSize="30"
                                    FontWeight="Bold"
                                    Foreground="White" />
-                        <TextBlock Text="本地音频分析驱动的推荐：从每首歌的频谱 / 节奏 / 和声等特征算听感相似度，不依赖任何平台标签。"
-                                   FontSize="13"
+                        <TextBlock Text="从你本机的歌里，下一首想听什么？"
+                                   FontSize="14"
+                                   Foreground="White"
+                                   TextWrapping="Wrap" />
+                        <TextBlock Text="相似度是听音频算出来的（全部在本机跑），不看任何平台的标签。"
+                                   FontSize="12"
                                    Foreground="#E6FFFFFF"
                                    TextWrapping="Wrap" />
                         <TextBlock Text="{x:Bind ViewModel.StatusText, Mode=OneWay}"
-                                   FontSize="13"
+                                   FontSize="12"
                                    Foreground="#B3FFFFFF"
                                    TextWrapping="Wrap" />
-                        <StackPanel Orientation="Horizontal" Spacing="10" Margin="0,10,0,0">
-                            <Button x:Name="RefreshButton" Content="刷新推荐"
+
+                        <!-- 动作行：五个入口各管一件事，没有重复的 -->
+                        <VariableSizedWrapGrid Orientation="Horizontal" Margin="0,10,0,0">
+                            <Button x:Name="RefreshButton" Content="重新生成"
                                     Background="White" Foreground="{ThemeResource WmAccentBrush}"
-                                    FontWeight="SemiBold" Padding="18,8" />
+                                    FontWeight="SemiBold" Padding="18,8" Margin="0,0,10,10"
+                                    ToolTipService.ToolTip="按当前口味画像重新算一遍推荐" />
                             <Button x:Name="ShuffleButton" Content="换一批"
-                                    Foreground="White" Padding="14,8" />
-                            <Button x:Name="SimilarButton" Content="与我正在听的相似"
-                                    Foreground="White" Padding="14,8" />
+                                    Foreground="White" Padding="14,8" Margin="0,0,10,10"
+                                    ToolTipService.ToolTip="同样这份口味，换一批不一样的歌" />
+                            <Button x:Name="SimilarButton" Content="像现在这首"
+                                    Foreground="White" Padding="14,8" Margin="0,0,10,10"
+                                    ToolTipService.ToolTip="按正在播放这首的听感找相似的歌" />
                             <Button x:Name="AnalyzeButton" Content="分析曲库"
-                                    Foreground="White" Padding="14,8"
+                                    Foreground="White" Padding="14,8" Margin="0,0,10,10"
                                     ToolTipService.ToolTip="让引擎提取本地曲库的音频特征（首次较慢，之后增量跳过）" />
                             <Button x:Name="ResetButton" Content="重置口味"
-                                    Foreground="White" Padding="14,8"
+                                    Foreground="White" Padding="14,8" Margin="0,0,10,10"
                                     ToolTipService.ToolTip="清空口味画像（喜欢 / 不喜欢 / 播放记录），重新开始" />
                             <ProgressRing x:Name="BusyRing"
                                           Width="18" Height="18"
                                           Foreground="White"
                                           IsActive="{x:Bind ViewModel.IsBusy, Mode=OneWay}"
                                           VerticalAlignment="Center" />
-                        </StackPanel>
+                        </VariableSizedWrapGrid>
 
                         <!-- 自由中文入口：引擎能听懂的词会被说出来，听懂的词也一并说明 -->
                         <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,4,0,0">
@@ -64,6 +76,69 @@
                         </StackPanel>
                     </StackPanel>
                 </Border>
+
+                <!-- ===== 引擎状态条：一行看清推荐页能不能用，展开才能改 ===== -->
+                <Expander x:Name="EngineExpander"
+                          HorizontalAlignment="Stretch"
+                          HorizontalContentAlignment="Stretch"
+                          Background="{ThemeResource WmCardBrush}"
+                          BorderBrush="{ThemeResource WmBorderBrush}"
+                          BorderThickness="1"
+                          CornerRadius="12">
+                    <Expander.Header>
+                        <StackPanel Orientation="Horizontal" Spacing="10">
+                            <FontIcon Glyph="&#xE90F;" FontSize="14" Foreground="{ThemeResource WmAccentBrush}" />
+                            <TextBlock x:Name="EngineHeaderText"
+                                       Text="推荐引擎"
+                                       FontSize="14"
+                                       FontWeight="SemiBold" />
+                        </StackPanel>
+                    </Expander.Header>
+
+                    <StackPanel Spacing="10" Padding="4,10,4,4">
+                        <!-- 目录：可编辑 + 可打开 + 可重启，默认值由设置 / 环境变量决定 -->
+                        <Grid ColumnSpacing="8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Grid.Column="0" Text="引擎目录" FontSize="12.5" Opacity="0.7"
+                                       VerticalAlignment="Center" />
+                            <TextBox x:Name="EngineDirBox" Grid.Column="1" MinWidth="0"
+                                     PlaceholderText="music-recommend 仓库所在的文件夹" />
+                            <Button x:Name="SaveEngineDirButton" Grid.Column="2" Content="保存"
+                                    Padding="14,6" Click="OnSaveEngineDirClick"
+                                    ToolTipService.ToolTip="把目录记下来，下次拉起引擎时用这个位置" />
+                            <Button x:Name="OpenEngineDirButton" Grid.Column="3" Content="打开目录"
+                                    Padding="14,6" Click="OnOpenEngineDirClick"
+                                    ToolTipService.ToolTip="在资源管理器里打开这个文件夹" />
+                            <Button x:Name="RestartEngineButton" Grid.Column="4" Content="重启引擎"
+                                    Padding="14,6" Click="OnRestartEngineClick"
+                                    ToolTipService.ToolTip="关掉当前的引擎进程并重新拉起，改了目录后用得上" />
+                        </Grid>
+
+                        <TextBlock x:Name="EngineSourceText" FontSize="12" Opacity="0.65" TextWrapping="Wrap" />
+                        <TextBlock x:Name="EngineStateText" FontSize="12.5" TextWrapping="Wrap" />
+                        <TextBlock x:Name="EngineErrorText" FontSize="12.5" TextWrapping="Wrap"
+                                   Foreground="{ThemeResource WmAccentBrush}" />
+                        <TextBlock x:Name="EnginePathText" FontSize="11.5" Opacity="0.55" TextWrapping="Wrap" />
+
+                        <Grid ColumnSpacing="10">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Grid.Column="0" FontSize="12" Opacity="0.65" TextWrapping="Wrap"
+                                       Text="启动时就把引擎在后台拉起来（不用等第一次点推荐）" />
+                            <ToggleSwitch x:Name="PrewarmToggle" Grid.Column="1"
+                                          OnContent="开" OffContent="关"
+                                          Toggled="OnPrewarmToggled" />
+                        </Grid>
+                    </StackPanel>
+                </Expander>
 
                 <!-- ===== 类别 chips：预设 + 本曲库自动发现（两行都会换行） ===== -->
                 <StackPanel Spacing="14">
@@ -148,9 +223,9 @@
                             <FontIcon Glyph="&#xEC4F;" FontSize="34"
                                       Foreground="{ThemeResource WmAccentBrush}"
                                       HorizontalAlignment="Center" />
-                            <TextBlock Text="推荐列表还是空的" FontSize="16" FontWeight="SemiBold"
+                            <TextBlock Text="还没有推荐结果" FontSize="16" FontWeight="SemiBold"
                                        HorizontalAlignment="Center" />
-                            <TextBlock Text="点上方「分析曲库」，引擎会扫描「发现音乐」里添加的文件夹并提取音频特征；分析完成后，这里会出现基于听感的推荐。"
+                            <TextBlock Text="点「分析曲库」，引擎会扫描「我的音乐」里添加的文件夹并提取音频特征；分析完成后，这里会给出基于听感的推荐。"
                                        FontSize="12"
                                        Opacity="0.65"
                                        TextAlignment="Center"
@@ -241,7 +316,7 @@
                 </StackPanel>
 
                 <TextBlock FontSize="12" Opacity="0.55" TextWrapping="Wrap"
-                           Text="推荐引擎 music-recommend（github.com/PT123123/music-recommend）以本地进程运行：曲库特征保存在它自己的数据库里，播放 / 喜欢 / 不喜欢都会反馈给引擎，让 Feed 越来越贴合你的口味。" />
+                           Text="播放 / 喜欢 / 不喜欢都会反馈给引擎，推荐结果会越来越贴近你的口味；曲库的分析结果保存在引擎自己的数据库里。" />
             </StackPanel>
         </ScrollViewer>
     </Grid>

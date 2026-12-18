@@ -3,6 +3,7 @@
 #include "Services/LibraryService.h"
 #include "Services/OnlineProviderService.h"
 #include "Services/RecommendService.h"
+#include "Services/DownloadQueueService.h"
 #include "Services/Services.h"
 
 #include "ViewModels/LibraryViewModel.h"
@@ -26,6 +27,12 @@ namespace wm::app
     RecommendService& Recommend()
     {
         static RecommendService instance;
+        return instance;
+    }
+
+    DownloadQueueService& DownloadQueue()
+    {
+        static DownloadQueueService instance;
         return instance;
     }
 

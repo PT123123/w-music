@@ -520,6 +520,5 @@ namespace winrt::w_music::implementation
         auto player = wm::app::Player();
         player.SetQueue(queue, index);
         player.PlayTrack(queue.GetAt(static_cast<uint32_t>(index)));
-        wm::app::Recommend().SendFeedbackAsync(item.TrackId(), hstring{ L"play" });
     }
 }

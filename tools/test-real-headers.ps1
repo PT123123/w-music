@@ -15,7 +15,7 @@ $dst = Join-Path $BuildDir 'gen\component\w_music'
 $saved = Get-Content (Join-Path $BuildDir 'toolenv.json') -Raw | ConvertFrom-Json
 foreach ($n in @('PATH','INCLUDE','LIB','LIBPATH')) { Set-Item -Path "env:$n" -Value ([string]$saved.$n) }
 
-$copy = @('App.xaml.g.h','MainWindow.xaml.g.h','DiscoverPage.xaml.g.h','LibraryPage.xaml.g.h',
+$copy = @('App.xaml.g.h','MainWindow.xaml.g.h','LibraryPage.xaml.g.h',
           'NowPlayingPage.xaml.g.h','OnlinePage.xaml.g.h',
           'XamlBindingInfo.xaml.g.h','XamlTypeInfo.xaml.g.h','XamlMetaDataProvider.h')
 foreach ($f in $copy) {

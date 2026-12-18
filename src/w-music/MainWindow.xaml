@@ -50,25 +50,23 @@
                 </Grid>
             </NavigationView.PaneHeader>
 
+            <!-- 三件事各占一个入口：库里有什么（我的音乐）、从库里挑哪首（推荐）、
+                 库里没有的去哪找（在线）。原来还有一个「发现音乐」页，内容其实也是
+                 本地曲库，和「我的音乐」重复，已并入后者。 -->
             <NavigationView.MenuItems>
-                <NavigationViewItem x:Name="DiscoverNavItem" Tag="discover" Content="发现音乐">
+                <NavigationViewItem x:Name="LibraryNavItem" Tag="library" Content="我的音乐">
                     <NavigationViewItem.Icon>
-                        <FontIcon Glyph="&#xE10F;" FontSize="15" />
+                        <FontIcon Glyph="&#xE8D6;" FontSize="15" />
                     </NavigationViewItem.Icon>
                 </NavigationViewItem>
-                <NavigationViewItem x:Name="RecommendNavItem" Tag="recommend" Content="个性推荐">
+                <NavigationViewItem x:Name="RecommendNavItem" Tag="recommend" Content="推荐">
                     <NavigationViewItem.Icon>
                         <FontIcon Glyph="&#xE945;" FontSize="15" />
                     </NavigationViewItem.Icon>
                 </NavigationViewItem>
-                <NavigationViewItem x:Name="OnlineNavItem" Tag="online" Content="在线发现">
+                <NavigationViewItem x:Name="OnlineNavItem" Tag="online" Content="在线">
                     <NavigationViewItem.Icon>
                         <FontIcon Glyph="&#xE774;" FontSize="15" />
-                    </NavigationViewItem.Icon>
-                </NavigationViewItem>
-                <NavigationViewItem x:Name="LibraryNavItem" Tag="library" Content="我的音乐">
-                    <NavigationViewItem.Icon>
-                        <FontIcon Glyph="&#xE8D6;" FontSize="15" />
                     </NavigationViewItem.Icon>
                 </NavigationViewItem>
             </NavigationView.MenuItems>
@@ -270,8 +268,8 @@
                          Tag 对应 ViewModels.idl 里的 PlayMode 枚举名。 -->
                     <StackPanel Orientation="Horizontal" Spacing="3" VerticalAlignment="Center">
                         <ToggleButton x:Name="ModeChipRadio" Tag="radio" Click="OnModeChipClick"
-                                      Content="推荐流" FontSize="11" Padding="8,3" MinWidth="0" Height="30"
-                                      ToolTipService.ToolTip="推荐流（默认）：按口味画像 + 时间窗由本地引擎补货，切歌零等待" />
+                                      Content="智能连播" FontSize="11" Padding="8,3" MinWidth="0" Height="30"
+                                      ToolTipService.ToolTip="智能连播（默认）：按你的口味画像 + 时段由本地引擎补下一首，切歌零等待；「推荐」页挑歌用的也是这份口味画像" />
                         <ToggleButton x:Name="ModeChipSequential" Tag="sequential" Click="OnModeChipClick"
                                       Content="顺序" FontSize="11" Padding="8,3" MinWidth="0" Height="30"
                                       ToolTipService.ToolTip="顺序播放：按队列顺序播到最后一首就停" />

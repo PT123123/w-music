@@ -1,9 +1,13 @@
 #include "pch.h"
 
+#include <shellapi.h>
+
 #include "Views/RecommendPage.h"
 #include "Views/RecommendPage.g.cpp"
 
 #include "Services/AppPaths.h"
+#include "Services/DiscoverSettings.h"
+#include "Services/RecommendService.h"
 #include "Services/Services.h"
 #include "ViewModels/RecommendViewModel.h"
 
@@ -14,6 +18,21 @@ using namespace Microsoft::UI::Xaml::Controls;
 
 namespace winrt::w_music::implementation
 {
+    namespace
+    {
+        /// Opens |path| in the file manager. Returns false when the shell
+        /// refused (missing path, no handler).
+        bool OpenInFileManager(std::wstring const& path)
+        {
+            if (path.empty())
+            {
+                return false;
+            }
+            const auto rc = ShellExecuteW(nullptr, L"open", path.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+            return reinterpret_cast<INT_PTR>(rc) > 32;
+        }
+    } // namespace
+
     RecommendPage::RecommendPage()
     {
         InitializeComponent();
@@ -37,6 +56,15 @@ namespace winrt::w_music::implementation
         m_propertyToken = ViewModel().PropertyChanged({ this, &RecommendPage::OnViewModelPropertyChanged });
         RebuildChips();
         UpdateChipStyles();
+
+        // 引擎这一格是设置 + 诊断：目录、状态、缓存路径一次看清，
+        // 不用再去翻 %LOCALAPPDATA%\w-music\settings.json。
+        m_fillingEngineUi = true;
+        EngineDirBox().Text(wm::app::Recommend().RepoDir());
+        PrewarmToggle().IsOn(wm::app::Settings().RecommendPrewarm());
+        m_fillingEngineUi = false;
+        UpdateEngineUi();
+
         // The view model initializes once per app run (guard inside); later
         // visits to this page just show the current state.
         wm::app::RecommendVm().InitializeAsync();
@@ -61,6 +89,161 @@ namespace winrt::w_music::implementation
             RebuildChips();
             UpdateChipStyles();
         }
+        else if (args.PropertyName() == L"StatusText" || args.PropertyName() == L"BusyText" ||
+                 args.PropertyName() == L"IsBusy")
+        {
+            // 引擎的生死都体现在这几条通知里，顺手把状态条刷一遍。
+            UpdateEngineUi();
+        }
+    }
+
+    std::wstring RecommendPage::EngineDirSource() const
+    {
+        wchar_t env[MAX_PATH]{};
+        const DWORD len = GetEnvironmentVariableW(L"WMUSIC_RECOMMEND_DIR", env, MAX_PATH);
+        if (len > 0 && len < MAX_PATH)
+        {
+            return L"环境变量 WMUSIC_RECOMMEND_DIR";
+        }
+        if (!wm::app::Settings().RecommendServerDir().empty())
+        {
+            return L"settings.json（界面里保存的）";
+        }
+        return L"默认位置（桌面\\music-recommend）";
+    }
+
+    void RecommendPage::UpdateEngineUi()
+    {
+        auto& engine = wm::app::Recommend();
+        const auto stage = engine.CurrentStage();
+
+        std::wstring shortState;
+        std::wstring detail;
+        switch (stage)
+        {
+        case wm::app::RecommendService::Stage::Ready:
+            shortState = L"运行中";
+            detail = L"引擎已就绪，监听 127.0.0.1:" + std::to_wstring(engine.Port()) +
+                     L"（只监听本机，不联网）。";
+            break;
+        case wm::app::RecommendService::Stage::Starting:
+            shortState = L"启动中";
+            detail = L"引擎正在启动（冷启动要几秒），就绪后这一页会自动刷新。";
+            break;
+        case wm::app::RecommendService::Stage::Analyzing:
+            shortState = L"正在分析曲库";
+            detail = L"引擎正在提取曲库的音频特征（分钟级），这段时间新的推荐会排在后面。";
+            break;
+        default:
+            shortState = L"未运行";
+            detail = L"引擎现在没跑。点上面的推荐按钮时会自动拉起它（第一次启动要几秒）。";
+            break;
+        }
+
+        EngineHeaderText().Text(L"推荐引擎 · " + shortState);
+        EngineStateText().Text(detail);
+        EngineSourceText().Text(L"目录来源：" + EngineDirSource());
+
+        const auto error = std::wstring{ engine.LastError() };
+        if (error.empty())
+        {
+            EngineErrorText().Text(L"");
+            EngineErrorText().Visibility(Visibility::Collapsed);
+        }
+        else
+        {
+            EngineErrorText().Text(error + L"　先确认上面的目录里有 music-recommend 仓库，再点「重启引擎」。");
+            EngineErrorText().Visibility(Visibility::Visible);
+        }
+
+        EnginePathText().Text(L"缓存文件：" + wm::app::RecommendCacheFilePath().wstring() +
+                              L"　·　设置文件：" + wm::app::SettingsFilePath().wstring());
+    }
+
+    void RecommendPage::OnSaveEngineDirClick(winrt::Windows::Foundation::IInspectable const&,
+                                             RoutedEventArgs const&)
+    {
+        // Trim the spaces a pasted path usually carries along.
+        std::wstring dir{ EngineDirBox().Text() };
+        while (!dir.empty() && (dir.front() == L' ' || dir.front() == L'"'))
+        {
+            dir.erase(dir.begin());
+        }
+        while (!dir.empty() && (dir.back() == L' ' || dir.back() == L'"'))
+        {
+            dir.pop_back();
+        }
+
+        if (dir.empty())
+        {
+            EngineErrorText().Text(L"目录不能为空。留空表示用默认位置（桌面\\music-recommend）。");
+            EngineErrorText().Visibility(Visibility::Visible);
+            return;
+        }
+
+        wm::app::Settings().RecommendServerDir(dir);
+        UpdateEngineUi();
+        EngineErrorText().Text(L"已保存。点「重启引擎」让新的目录立刻生效。");
+        EngineErrorText().Visibility(Visibility::Visible);
+    }
+
+    void RecommendPage::OnOpenEngineDirClick(winrt::Windows::Foundation::IInspectable const&,
+                                             RoutedEventArgs const&)
+    {
+        const auto dir = wm::app::Recommend().RepoDir();
+        if (dir.empty())
+        {
+            EngineErrorText().Text(L"还没有可打开的目录，先在上面填一个。");
+            EngineErrorText().Visibility(Visibility::Visible);
+            return;
+        }
+
+        if (!OpenInFileManager(dir))
+        {
+            EngineErrorText().Text(L"打不开这个目录（路径不存在或没有权限）：" + dir);
+            EngineErrorText().Visibility(Visibility::Visible);
+            return;
+        }
+        EngineErrorText().Visibility(Visibility::Collapsed);
+    }
+
+    winrt::fire_and_forget RecommendPage::OnRestartEngineClick(winrt::Windows::Foundation::IInspectable const&,
+                                                               RoutedEventArgs const&)
+    {
+        auto lifetime = get_strong();
+
+        wm::app::Recommend().Shutdown();
+        UpdateEngineUi();
+
+        const auto error = co_await wm::app::Recommend().EnsureStartedAsync();
+        co_await wm::app::ResumeOnUi();
+
+        if (error.empty())
+        {
+            EngineErrorText().Visibility(Visibility::Collapsed);
+        }
+        else
+        {
+            EngineErrorText().Text(error + L"　先确认上面的目录里有 music-recommend 仓库。");
+            EngineErrorText().Visibility(Visibility::Visible);
+        }
+        UpdateEngineUi();
+    }
+
+    void RecommendPage::OnPrewarmToggled(winrt::Windows::Foundation::IInspectable const& sender,
+                                         Microsoft::UI::Xaml::RoutedEventArgs const&)
+    {
+        if (m_fillingEngineUi)
+        {
+            return;
+        }
+        // ToggleSwitch 的 Toggled 走 RoutedEventArgs，开没开得问控件自己。
+        auto toggle = sender.try_as<ToggleSwitch>();
+        if (toggle == nullptr)
+        {
+            return;
+        }
+        wm::app::Settings().RecommendPrewarm(toggle.IsOn());
     }
 
     Button RecommendPage::MakeChip(winrt::w_music::CategoryItem const& category) const

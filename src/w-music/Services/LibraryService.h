@@ -72,7 +72,7 @@ namespace wm::app
         void RemoveFromPlaylist(hstring const& playlistId, hstring const& trackId);
         hstring PlaylistName(hstring const& playlistId) const;
 
-        // ---- discover page ----
+        // ---- 我的音乐页的三种排法 ----
         std::vector<winrt::w_music::TrackItem> RecentlyAdded(std::size_t count) const;
         std::vector<winrt::w_music::TrackItem> TopPlayed(std::size_t count) const;
         std::vector<winrt::w_music::TrackItem> ShufflePick(std::size_t count) const;

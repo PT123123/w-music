@@ -49,3 +49,7 @@ __pycache__/
 ## Agent/tool working state (local machine only -- contains absolute paths).
 ## Kept on disk and out of git; see .workbuddy/memory/ for the build notes.
 .workbuddy/
+
+## Agent/tool working state (local machine only -- contains absolute paths).
+.commandcode/
+.zcode/
